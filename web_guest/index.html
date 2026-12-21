@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#FAF7F4" />
+    <title>A Mitas — Tu parte de la cuenta</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="top-header">
+        <div>
+          <h1 id="bill-title" class="brand-title">A Mitas</h1>
+          <p id="bill-subtitle" class="brand-subtitle">
+            Sin registro · 100 % privado en tu navegador
+          </p>
+        </div>
+        <span id="connection-pill" class="status-pill is-local">
+          Modo local
+        </span>
+      </header>
+
+      <main id="app-root" class="main-content" aria-live="polite"></main>
+
+      <footer id="bottom-bar" class="bottom-bar hidden">
+        <div class="bottom-bar-inner">
+          <div class="summary-row">
+            <div>
+              <div style="font-size: 0.78rem; font-weight: 700; color: var(--muted);">
+                Tu parte exacta
+              </div>
+              <div id="summary-breakdown" class="summary-breakdown tabular"></div>
+            </div>
+            <div id="summary-total" class="summary-total tabular">0,00 €</div>
+          </div>
+          <div class="actions-row">
+            <button id="btn-whatsapp" class="btn btn-primary" type="button">
+              Enviar mi parte por WhatsApp
+            </button>
+            <button id="btn-copy" class="btn btn-secondary" type="button">
+              Copiar
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,170 @@
+import 'dart:typed_data';
+
+import 'package:amitas/app.dart';
+import 'package:amitas/core/di/service_locator.dart';
+import 'package:amitas/core/error/failure.dart';
+import 'package:amitas/core/money/money.dart';
+import 'package:amitas/core/result/result.dart';
+import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
+import 'package:amitas/features/history/domain/entities/saved_bill_entry.dart';
+import 'package:amitas/features/history/domain/repositories/bill_history_repository.dart';
+import 'package:amitas/features/summary_export/domain/repositories/share_repository.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+final class _InMemoryHistoryRepository implements BillHistoryRepository {
+  final Map<String, (Bill, Money)> _store = {};
+
+  @override
+  Future<Result<void, Failure>> saveBill(
+    Bill bill, {
+    required Money grandTotal,
+  }) async {
+    _store[bill.id] = (bill, grandTotal);
+    return const Success(null);
+  }
+
+  @override
+  Future<Result<List<SavedBillEntry>, Failure>> getHistory() async {
+    final entries = _store.values
+        .map(
+          (pair) => SavedBillEntry(
+            id: pair.$1.id,
+            title: pair.$1.title,
+            createdAt: pair.$1.createdAt,
+            grandTotal: pair.$2,
+            participantCount: pair.$1.participants.length,
+            itemCount: pair.$1.items.length,
+            isLocked: pair.$1.isLocked,
+          ),
+        )
+        .toList();
+    return Success(entries);
+  }
+
+  @override
+  Future<Result<Bill?, Failure>> loadBillById(String billId) async {
+    return Success(_store[billId]?.$1);
+  }
+
+  @override
+  Future<Result<void, Failure>> deleteBill(String billId) async {
+    _store.remove(billId);
+    return const Success(null);
+  }
+}
+
+final class _RecordingShareRepository implements ShareRepository {
+  String? sharedText;
+  Uint8List? sharedPng;
+
+  @override
+  Future<Result<void, Failure>> shareText({
+    required String text,
+    String? subject,
+  }) async {
+    sharedText = text;
+    return const Success(null);
+  }
+
+  @override
+  Future<Result<void, Failure>> sharePngBytes({
+    required Uint8List pngBytes,
+    required String fileName,
+    String? text,
+    String? subject,
+  }) async {
+    sharedPng = pngBytes;
+    return const Success(null);
+  }
+}
+
+void main() {
+  late _InMemoryHistoryRepository historyRepo;
+  late _RecordingShareRepository shareRepo;
+
+  setUp(() async {
+    historyRepo = _InMemoryHistoryRepository();
+    shareRepo = _RecordingShareRepository();
+    await configureDependencies(
+      useFakeOcr: true,
+      historyRepositoryOverride: historyRepo,
+      shareRepositoryOverride: shareRepo,
+    );
+  });
+
+  tearDown(() async {
+    await sl.reset();
+  });
+
+  testWidgets(
+    'complete offline MVP flow: scan demo ticket -> edit -> tactile table '
+    '-> balance -> export & save',
+    (tester) async {
+      await tester.pumpWidget(const AmitasApp());
+      await tester.pumpAndSettle();
+
+      // 1. Opens directly to receipt capture (no mode-choice modal).
+      expect(find.text('Foto al ticket y a repartir'), findsOneWidget);
+
+      // 2. Scan realistic Galician pulpería ticket via demo chip.
+      await tester.tap(find.text('Pulpería O Faro'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('PULPO A FEIRA'), findsOneWidget);
+      expect(find.text('CAÑA ESTRELLA'), findsOneWidget);
+      expect(find.text('39,60 €'), findsOneWidget);
+
+      // 3. Proceed to tactile table screen.
+      await tester.tap(find.text('Repartir cuenta'));
+      await tester.pumpAndSettle();
+
+      // Fixed reconciliation bar displays unassigned balance & item count.
+      expect(
+        find.text('Faltan 39,60 € por asignar (5 artículos)'),
+        findsOneWidget,
+      );
+
+      // 4. Add two quick diners (Ana & Brais).
+      await tester.tap(find.text('Comensal'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Ana');
+      await tester.tap(find.text('Añadir'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Comensal'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Brais');
+      await tester.tap(find.text('Añadir'));
+      await tester.pumpAndSettle();
+
+      // 5. Distribute remaining items across the whole table in 1 tap.
+      await tester.tap(find.text('Repartir resto'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Cuenta cuadrada · 0,00 € por asignar'),
+        findsOneWidget,
+      );
+
+      // 6. Navigate to Summary & Export screen.
+      await tester.tap(find.text('Resumen y compartir'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Dividido al céntimo con A Mitas'), findsOneWidget);
+      expect(find.text('19,80 €'), findsNWidgets(2));
+
+      // 7. Share WhatsApp text & save into local offline history.
+      await tester.tap(find.text('Texto WhatsApp'));
+      await tester.pumpAndSettle();
+      expect(shareRepo.sharedText, contains('*PULPERIA O FARO*'));
+      expect(shareRepo.sharedText, contains('19,80 €'));
+
+      await tester.tap(find.text('Guardar'));
+      await tester.pumpAndSettle();
+      final saved = (await historyRepo.getHistory()).valueOrNull!;
+      expect(saved, hasLength(1));
+      expect(saved.single.grandTotal, const Money.fromCents(3960));
+    },
+  );
+}

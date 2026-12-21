@@ -1,0 +1,345 @@
+import 'package:amitas/core/di/service_locator.dart';
+import 'package:amitas/core/theme/app_theme.dart';
+import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
+import 'package:amitas/features/p2p_session/presentation/cubit/invite_link_cubit.dart';
+import 'package:amitas/features/p2p_session/presentation/cubit/invite_link_state.dart';
+import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_cubit.dart';
+import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_state.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+/// Opens the stateless + live P2P QR & shareable link modal sheet for inviting
+/// table guests to `/web_guest` on GitHub Pages without any backend server.
+Future<void> showInviteTableQrSheet(
+  BuildContext context, {
+  required Bill bill,
+  P2pHostCubit? p2pHostCubit,
+}) {
+  final activeSnapshot = p2pHostCubit?.state is P2pHostActive
+      ? (p2pHostCubit!.state as P2pHostActive).snapshot
+      : null;
+
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (_) => BlocProvider<InviteLinkCubit>(
+      create: (_) => sl<InviteLinkCubit>()
+        ..generateForBill(
+          bill,
+          baseUrl: p2pHostCubit?.baseUrl,
+          roomId: activeSnapshot?.inviteLink.roomId,
+          secretKey: activeSnapshot?.inviteLink.secretKey,
+        ),
+      child: _InviteTableQrSheetBody(
+        bill: bill,
+        p2pHostCubit: p2pHostCubit,
+      ),
+    ),
+  );
+}
+
+class _InviteTableQrSheetBody extends StatelessWidget {
+  const _InviteTableQrSheetBody({
+    required this.bill,
+    this.p2pHostCubit,
+  });
+
+  final Bill bill;
+  final P2pHostCubit? p2pHostCubit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return BlocConsumer<InviteLinkCubit, InviteLinkState>(
+      listenWhen: (previous, current) =>
+          current is InviteLinkReady &&
+          (current.transientNotice != null || current.transientError != null),
+      listener: (context, state) {
+        if (state is! InviteLinkReady) return;
+        final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+        if (state.transientError != null) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(state.transientError!.message),
+              backgroundColor: theme.colorScheme.error,
+            ),
+          );
+        } else if (state.transientNotice != null) {
+          messenger.showSnackBar(
+            SnackBar(content: Text(state.transientNotice!)),
+          );
+        }
+        context.read<InviteLinkCubit>().clearTransientFeedback();
+      },
+      builder: (context, state) {
+        final cubit = context.read<InviteLinkCubit>();
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Invitar a la mesa',
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Tus amigos abren el ticket en el navegador sin '
+                            'instalar nada ni subir datos a servidores.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Configurar URL de GitHub Pages',
+                      onPressed: () => _promptBaseUrl(
+                        context,
+                        cubit,
+                        currentUrl: switch (state) {
+                          InviteLinkReady(:final baseUrl) => baseUrl,
+                          InviteLinkError(:final baseUrl) => baseUrl,
+                          InviteLinkInitial() => '',
+                        },
+                      ),
+                      icon: const Icon(Icons.link_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                switch (state) {
+                  InviteLinkInitial() => const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 40),
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+                  InviteLinkError(:final failure) => Card(
+                      color: theme.colorScheme.errorContainer.withAlpha(110),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              color: theme.colorScheme.error,
+                              size: 36,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              failure.message,
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  InviteLinkReady(:final link) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(
+                          child: Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: theme.colorScheme.outlineVariant,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withAlpha(14),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: QrImageView(
+                              data: link.urlString,
+                              size: 224,
+                              backgroundColor: Colors.white,
+                              errorCorrectionLevel: link.isQrCompact
+                                  ? QrErrorCorrectLevel.M
+                                  : QrErrorCorrectLevel.L,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            _InfoPill(
+                              icon: Icons.lock_outline_rounded,
+                              label: 'Sala ${link.roomId}',
+                              color: AppTheme.balancedGreen,
+                            ),
+                            _InfoPill(
+                              icon: Icons.compress_rounded,
+                              label: '${link.rawJsonBytes}B → '
+                                  '${link.compressedBytes}B '
+                                  '(${link.urlString.length} chars)',
+                              color: theme.colorScheme.primary,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        FilledButton.icon(
+                          onPressed: () => cubit.shareInviteLink(bill),
+                          icon: const Icon(Icons.share_rounded),
+                          label: const Text('Compartir enlace (WhatsApp)'),
+                        ),
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: link.urlString),
+                            );
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context)
+                              ..hideCurrentSnackBar()
+                              ..showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Enlace copiado al portapapeles.',
+                                  ),
+                                ),
+                              );
+                          },
+                          icon: const Icon(Icons.copy_rounded),
+                          label: const Text('Copiar enlace completo'),
+                        ),
+                      ],
+                    ),
+                },
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _promptBaseUrl(
+    BuildContext context,
+    InviteLinkCubit cubit, {
+    required String currentUrl,
+  }) async {
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (_) => _BaseUrlDialog(initialUrl: currentUrl),
+    );
+    if (updated != null && updated.trim().isNotEmpty) {
+      cubit.generateForBill(bill, baseUrl: updated);
+      await p2pHostCubit?.startSession(bill: bill, baseUrl: updated);
+    }
+  }
+}
+
+class _InfoPill extends StatelessWidget {
+  const _InfoPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withAlpha(24),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BaseUrlDialog extends StatefulWidget {
+  const _BaseUrlDialog({required this.initialUrl});
+
+  final String initialUrl;
+
+  @override
+  State<_BaseUrlDialog> createState() => _BaseUrlDialogState();
+}
+
+class _BaseUrlDialogState extends State<_BaseUrlDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialUrl);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('URL de GitHub Pages'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: TextInputType.url,
+        decoration: const InputDecoration(
+          labelText: 'URL base de /web_guest',
+          hintText: 'https://usuario.github.io/amitas/',
+        ),
+        onSubmitted: (value) => Navigator.of(context).pop(value),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: const Text('Actualizar QR'),
+        ),
+      ],
+    );
+  }
+}
