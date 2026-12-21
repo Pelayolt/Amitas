@@ -1,5 +1,6 @@
 import 'package:amitas/core/di/service_locator.dart';
 import 'package:amitas/core/result/result.dart';
+import 'package:amitas/core/theme/amitas_widgets.dart';
 import 'package:amitas/core/theme/app_theme.dart';
 import 'package:amitas/features/bill_splitter/presentation/cubit/bill_splitter_cubit.dart';
 import 'package:amitas/features/bill_splitter/presentation/pages/bill_table_page.dart';
@@ -7,22 +8,26 @@ import 'package:amitas/features/history/domain/entities/saved_bill_entry.dart';
 import 'package:amitas/features/history/presentation/cubit/history_cubit.dart';
 import 'package:amitas/features/history/presentation/cubit/history_state.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-/// Displays locally persisted bills stored offline in Drift/SQLite.
+/// Displays locally persisted bills stored offline in Drift/SQLite using a
+/// clean WhatsApp-style grouped list.
 class HistoryPage extends StatelessWidget {
   /// Creates a [HistoryPage].
   const HistoryPage({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.amitasColors;
+
     return Scaffold(
       appBar: AppBar(title: const Text('Historial offline')),
       body: BlocBuilder<HistoryCubit, HistoryState>(
         builder: (context, state) {
           return switch (state) {
-            HistoryInitial() || HistoryLoading() => const Center(
-                child: CircularProgressIndicator(),
+            HistoryInitial() || HistoryLoading() => Center(
+                child: CircularProgressIndicator(color: colors.vermut),
               ),
             HistoryError(:final failure) => Center(
                 child: Padding(
@@ -47,45 +52,64 @@ class HistoryPage extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        Icons.history_rounded,
-                        size: 54,
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
-                      const SizedBox(height: 12),
+                      const AmitasMark(size: 54),
+                      const SizedBox(height: 18),
                       Text(
                         'Aún no has guardado ninguna cuenta',
-                        style: Theme.of(context).textTheme.titleMedium,
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w800),
                         textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
                       Text(
                         'Todas las cuentas se guardan 100 % en tu móvil, '
                         'sin nube ni registro.',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
+                        style: TextStyle(color: colors.inkMuted),
                         textAlign: TextAlign.center,
                       ),
                     ],
                   ),
                 ),
               ),
-            HistoryLoaded(:final entries) => ListView.separated(
+            HistoryLoaded(:final entries) => ListView(
                 padding: const EdgeInsets.all(16),
-                itemCount: entries.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 10),
-                itemBuilder: (context, index) {
-                  final entry = entries[index];
-                  return _HistoryEntryCard(
-                    entry: entry,
-                    onOpen: () => _openBill(context, entry.id),
-                    onDelete: () =>
-                        context.read<HistoryCubit>().deleteBill(entry.id),
-                  );
-                },
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      color: colors.card,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(color: colors.hairline),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(22),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < entries.length; i++) ...[
+                            _HistoryEntryRow(
+                              entry: entries[i],
+                              onOpen: () => _openBill(context, entries[i].id),
+                              onDelete: () {
+                                HapticFeedback.lightImpact();
+                                context
+                                    .read<HistoryCubit>()
+                                    .deleteBill(entries[i].id);
+                              },
+                            ),
+                            if (i < entries.length - 1)
+                              Divider(
+                                height: 1,
+                                indent: 68,
+                                endIndent: 16,
+                                color: colors.hairline,
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
           };
         },
@@ -118,8 +142,8 @@ class HistoryPage extends StatelessWidget {
   }
 }
 
-class _HistoryEntryCard extends StatelessWidget {
-  const _HistoryEntryCard({
+class _HistoryEntryRow extends StatelessWidget {
+  const _HistoryEntryRow({
     required this.entry,
     required this.onOpen,
     required this.onDelete,
@@ -131,54 +155,58 @@ class _HistoryEntryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.amitasColors;
     final localDate = entry.createdAt.toLocal();
     final dateText = '${localDate.day.toString().padLeft(2, '0')}/'
         '${localDate.month.toString().padLeft(2, '0')}/${localDate.year}';
 
-    return Card(
-      child: ListTile(
-        contentPadding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-        onTap: onOpen,
-        title: Row(
-          children: [
-            Expanded(
-              child: Text(
-                entry.title,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            if (entry.isLocked)
-              const Padding(
-                padding: EdgeInsets.only(left: 6),
-                child: Icon(Icons.lock_rounded, size: 16),
-              ),
-          ],
+    return ListTile(
+      contentPadding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+      onTap: onOpen,
+      leading: CircleAvatar(
+        radius: 20,
+        backgroundColor: colors.inset,
+        child: Icon(
+          entry.isLocked ? Icons.lock_rounded : Icons.receipt_long_rounded,
+          size: 18,
+          color: colors.vermut,
         ),
-        subtitle: Text(
-          '$dateText · ${entry.itemCount} art. · '
-          '${entry.participantCount} comensales',
+      ),
+      title: Text(
+        entry.title,
+        style: TextStyle(
+          fontSize: 15.5,
+          fontWeight: FontWeight.w700,
+          color: colors.ink,
         ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              entry.grandTotal.format(),
-              style: AppTheme.tabularPriceStyle(theme.textTheme.titleMedium),
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        '$dateText · ${entry.itemCount} art. · '
+        '${entry.participantCount} comensales',
+        style: TextStyle(fontSize: 12.5, color: colors.inkMuted),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            entry.grandTotal.format(),
+            style: AppTheme.tabularPriceStyle(
+              const TextStyle(fontSize: 15.5),
+              fontWeight: FontWeight.w800,
+              color: colors.ink,
             ),
-            IconButton(
-              tooltip: 'Eliminar del historial',
-              onPressed: onDelete,
-              icon: Icon(
-                Icons.delete_outline,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+          ),
+          IconButton(
+            tooltip: 'Eliminar del historial',
+            onPressed: onDelete,
+            icon: Icon(
+              Icons.delete_outline_rounded,
+              size: 20,
+              color: colors.inkMuted,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

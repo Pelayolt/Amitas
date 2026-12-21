@@ -1,6 +1,9 @@
 import 'package:amitas/core/money/money.dart';
+import 'package:amitas/core/theme/amitas_widgets.dart';
+import 'package:amitas/core/theme/app_theme.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_item.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// Result payload returned by [showItemEditorSheet].
 final class ItemEditorResult {
@@ -25,7 +28,8 @@ final class ItemEditorResult {
   final ItemAllocationMode allocationMode;
 }
 
-/// Opens a bottom sheet to create or edit a [BillItem] with exact cent parsing.
+/// Opens a modern bottom sheet to create or edit a [BillItem] with exact cent
+/// parsing.
 Future<ItemEditorResult?> showItemEditorSheet(
   BuildContext context, {
   BillItem? existingItem,
@@ -101,8 +105,7 @@ class _ItemEditorSheetContentState extends State<_ItemEditorSheetContent> {
       return;
     }
 
-    final resolvedMode =
-        _quantity <= 1 ? ItemAllocationMode.shared : _mode;
+    final resolvedMode = _quantity <= 1 ? ItemAllocationMode.shared : _mode;
 
     Navigator.of(context).pop(
       ItemEditorResult(
@@ -118,6 +121,7 @@ class _ItemEditorSheetContentState extends State<_ItemEditorSheetContent> {
   Widget build(BuildContext context) {
     final isEditing = widget.existingItem != null;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final colors = context.amitasColors;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(20, 4, 20, bottomInset + 20),
@@ -128,7 +132,8 @@ class _ItemEditorSheetContentState extends State<_ItemEditorSheetContent> {
           Text(
             isEditing ? 'Editar artículo' : 'Añadir artículo',
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.4,
                 ),
           ),
           const SizedBox(height: 16),
@@ -162,16 +167,11 @@ class _ItemEditorSheetContentState extends State<_ItemEditorSheetContent> {
               Expanded(
                 flex: 2,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
+                  height: 54,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
                   decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .surfaceContainerHighest
-                        .withAlpha(110),
-                    borderRadius: BorderRadius.circular(12),
+                    color: colors.inset,
+                    borderRadius: BorderRadius.circular(16),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -179,34 +179,41 @@ class _ItemEditorSheetContentState extends State<_ItemEditorSheetContent> {
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         onPressed: _quantity > 1
-                            ? () => setState(() {
+                            ? () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
                                   _quantity -= 1;
                                   if (_quantity == 1) {
                                     _mode = ItemAllocationMode.shared;
                                   }
-                                })
+                                });
+                              }
                             : null,
-                        icon: const Icon(Icons.remove),
+                        icon: const Icon(Icons.remove_rounded, size: 18),
                       ),
                       Text(
                         '${_quantity}x',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
+                        style: AppTheme.tabularPriceStyle(
+                          const TextStyle(fontSize: 15),
+                          fontWeight: FontWeight.w800,
+                          color: colors.ink,
+                        ),
                       ),
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         onPressed: _quantity < 99
-                            ? () => setState(() {
+                            ? () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
                                   final wasSingle = _quantity == 1;
                                   _quantity += 1;
                                   if (wasSingle) {
                                     _mode = ItemAllocationMode.perUnit;
                                   }
-                                })
+                                });
+                              }
                             : null,
-                        icon: const Icon(Icons.add),
+                        icon: const Icon(Icons.add_rounded, size: 18),
                       ),
                     ],
                   ),
@@ -215,24 +222,22 @@ class _ItemEditorSheetContentState extends State<_ItemEditorSheetContent> {
             ],
           ),
           if (_quantity > 1) ...[
-            const SizedBox(height: 12),
-            SegmentedButton<ItemAllocationMode>(
-              segments: const [
-                ButtonSegment(
+            const SizedBox(height: 14),
+            SlidingPillSwitcher<ItemAllocationMode>(
+              selected: _mode,
+              options: const [
+                PillOption(
                   value: ItemAllocationMode.perUnit,
-                  label: Text('Por unidades'),
-                  icon: Icon(Icons.looks_one_outlined),
+                  label: 'Por unidades',
+                  icon: Icons.looks_one_outlined,
                 ),
-                ButtonSegment(
+                PillOption(
                   value: ItemAllocationMode.shared,
-                  label: Text('Al centro'),
-                  icon: Icon(Icons.groups_outlined),
+                  label: 'Al centro',
+                  icon: Icons.groups_outlined,
                 ),
               ],
-              selected: {_mode},
-              onSelectionChanged: (selection) {
-                setState(() => _mode = selection.first);
-              },
+              onChanged: (next) => setState(() => _mode = next),
             ),
           ],
           if (_errorText != null) ...[
@@ -241,14 +246,14 @@ class _ItemEditorSheetContentState extends State<_ItemEditorSheetContent> {
               _errorText!,
               style: TextStyle(
                 color: Theme.of(context).colorScheme.error,
-                fontWeight: FontWeight.w500,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ],
           const SizedBox(height: 18),
           FilledButton.icon(
             onPressed: _submit,
-            icon: const Icon(Icons.check),
+            icon: const Icon(Icons.check_rounded),
             label: Text(isEditing ? 'Guardar cambios' : 'Añadir al ticket'),
           ),
         ],

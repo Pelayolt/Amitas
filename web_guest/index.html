@@ -6,18 +6,46 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#FAF7F4" />
+    <meta
+      name="theme-color"
+      content="#F6F1E7"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#121110"
+      media="(prefers-color-scheme: dark)"
+    />
     <title>A Mitas — Tu parte de la cuenta</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <div class="app-shell">
       <header class="top-header">
-        <div>
-          <h1 id="bill-title" class="brand-title">A Mitas</h1>
-          <p id="bill-subtitle" class="brand-subtitle">
-            Sin registro · 100 % privado en tu navegador
-          </p>
+        <div class="brand-lockup">
+          <svg
+            class="amitas-mark"
+            width="28"
+            height="28"
+            viewBox="0 0 32 32"
+            aria-hidden="true"
+          >
+            <path
+              d="M6.8 23.2A12 12 0 0 1 23.2 6.8Z"
+              fill="var(--brand)"
+            />
+            <path
+              d="M25.2 8.8A12 12 0 0 1 8.8 25.2Z"
+              fill="var(--text)"
+            />
+            <circle cx="25.5" cy="7.2" r="2.7" fill="var(--green)" />
+          </svg>
+          <div class="brand-copy">
+            <h1 id="bill-title" class="brand-title">A Mitas</h1>
+            <p id="bill-subtitle" class="brand-subtitle">
+              Sin registro · 100 % privado en tu navegador
+            </p>
+          </div>
         </div>
         <span id="connection-pill" class="status-pill is-local">
           Modo local
@@ -30,9 +58,7 @@
         <div class="bottom-bar-inner">
           <div class="summary-row">
             <div>
-              <div style="font-size: 0.78rem; font-weight: 700; color: var(--muted);">
-                Tu parte exacta
-              </div>
+              <div class="summary-kicker">Tu parte exacta</div>
               <div id="summary-breakdown" class="summary-breakdown tabular"></div>
             </div>
             <div id="summary-total" class="summary-total tabular">0,00 €</div>

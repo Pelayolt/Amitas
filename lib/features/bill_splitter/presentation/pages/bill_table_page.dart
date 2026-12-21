@@ -1,4 +1,5 @@
 import 'package:amitas/core/di/service_locator.dart';
+import 'package:amitas/core/theme/amitas_widgets.dart';
 import 'package:amitas/core/theme/app_theme.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_item.dart';
@@ -15,19 +16,20 @@ import 'package:amitas/features/bill_splitter/presentation/widgets/item_share_sh
 import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_cubit.dart';
 import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_state.dart';
 import 'package:amitas/features/p2p_session/presentation/widgets/invite_table_qr_sheet.dart';
-import 'package:amitas/features/p2p_session/presentation/widgets/live_session_banner.dart';
 import 'package:amitas/features/receipt_scanner/presentation/widgets/item_editor_sheet.dart';
 import 'package:amitas/features/summary_export/presentation/pages/summary_export_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-/// Main tactile table screen featuring:
-/// - Fixed top reconciliation bar ("Faltan X,XX € por asignar")
-/// - Quick diner avatar chips for 1-thumb assignment
-/// - Dish list with live avatar presence badges & multi-diner share sheet
-/// - Proportional tip/discount slider
-/// - Host superpowers (live edit, orphan distribution, lock bill)
-/// - Live Mode 2 WebRTC P2P Host lifecycle bridge (`AppLifecycleState.resumed`)
+/// Main tactile table screen designed with the **«Sobremesa Atlántica»**
+/// visual system:
+/// - Clean AppBar with live pulsing QR pill (no green P2P banner clutter!)
+/// - Animated reconciliation progress capsule
+/// - Instagram Stories–inspired circular diners strip
+/// - Animated sliding pill mode switcher
+/// - Tactile dish cards with 4px side accent bar, haptics & explicit split CTA
+/// - High-contrast floating bottom dock that morphs to green when settled
 class BillTablePage extends StatelessWidget {
   /// Creates a [BillTablePage].
   const BillTablePage({super.key});
@@ -147,10 +149,11 @@ class _ActiveTableScaffold extends StatelessWidget {
     final bill = state.bill;
     final summary = state.summary;
     final isEqualMode = state.strategy is EqualSplitStrategy;
-    final theme = Theme.of(context);
+    final colors = context.amitasColors;
 
     return Scaffold(
       appBar: AppBar(
+        titleSpacing: 4,
         title: GestureDetector(
           onTap: bill.isLocked
               ? null
@@ -166,36 +169,52 @@ class _ActiveTableScaffold extends StatelessWidget {
               ),
               if (bill.isLocked) ...[
                 const SizedBox(width: 6),
-                const Icon(Icons.lock_rounded, size: 18),
+                Icon(Icons.lock_rounded, size: 17, color: colors.vermut),
               ],
             ],
           ),
         ),
         actions: [
-          IconButton(
-            tooltip: 'Invitar a la mesa (QR / Enlace P2P)',
-            onPressed: () {
-              final p2pCubit = context.read<P2pHostCubit>();
-              if (p2pCubit.state is P2pHostInactive ||
-                  p2pCubit.state is P2pHostError) {
-                p2pCubit.startSession(bill: bill);
-              }
-              showInviteTableQrSheet(
-                context,
-                bill: bill,
-                p2pHostCubit: p2pCubit,
-              );
-            },
-            icon: const Icon(Icons.qr_code_2_rounded),
-          ),
-          IconButton(
-            tooltip: bill.isLocked ? 'Desbloquear cuenta' : 'Bloquear cuenta',
-            onPressed: cubit.toggleLock,
-            icon: Icon(
-              bill.isLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
-              color: bill.isLocked ? AppTheme.brandSeed : null,
+          BlocBuilder<P2pHostCubit, P2pHostState>(
+            builder: (context, p2pState) => _LiveQrActionButton(
+              state: p2pState,
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                final p2pCubit = context.read<P2pHostCubit>();
+                if (p2pCubit.state is P2pHostInactive ||
+                    p2pCubit.state is P2pHostError) {
+                  p2pCubit.startSession(bill: bill);
+                }
+                showInviteTableQrSheet(
+                  context,
+                  bill: bill,
+                  p2pHostCubit: p2pCubit,
+                );
+              },
             ),
           ),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: bill.isLocked ? 'Desbloquear cuenta' : 'Bloquear cuenta',
+            style: IconButton.styleFrom(
+              backgroundColor:
+                  bill.isLocked ? colors.vermutSoft : colors.inset,
+              foregroundColor: bill.isLocked ? colors.vermut : colors.ink,
+              minimumSize: const Size(38, 38),
+              padding: EdgeInsets.zero,
+            ),
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              cubit.toggleLock();
+            },
+            icon: Icon(
+              bill.isLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
+              size: 19,
+            ),
+          ),
+          const SizedBox(width: 6),
+          const ThemeToggleButton(),
+          const SizedBox(width: 10),
         ],
       ),
       body: Column(
@@ -205,19 +224,6 @@ class _ActiveTableScaffold extends StatelessWidget {
             canDistributeOrphans:
                 !bill.isLocked && !isEqualMode && bill.participants.isNotEmpty,
             onDistributeOrphans: cubit.distributeUnassignedItems,
-          ),
-          BlocBuilder<P2pHostCubit, P2pHostState>(
-            builder: (context, p2pState) => LiveSessionBanner(
-              state: p2pState,
-              onShowQr: () => showInviteTableQrSheet(
-                context,
-                bill: bill,
-                p2pHostCubit: context.read<P2pHostCubit>(),
-              ),
-              onReconnect: () =>
-                  context.read<P2pHostCubit>().handleAppResumed(bill),
-              onStopSession: () => context.read<P2pHostCubit>().stopSession(),
-            ),
           ),
           DinersStrip(
             participants: bill.participants,
@@ -231,64 +237,69 @@ class _ActiveTableScaffold extends StatelessWidget {
           ),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: SegmentedButton<String>(
-                        showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(
-                            value: 'by_item',
-                            label: Text('Por platos'),
-                            icon: Icon(Icons.checklist_rounded, size: 18),
-                          ),
-                          ButtonSegment(
-                            value: 'equal',
-                            label: Text('A partes iguales'),
-                            icon: Icon(Icons.balance_rounded, size: 18),
-                          ),
-                        ],
-                        selected: {state.strategy.id},
-                        onSelectionChanged: (selection) {
-                          final selectedId = selection.first;
-                          cubit.setStrategy(
-                            selectedId == 'equal'
-                                ? const EqualSplitStrategy()
-                                : const ByItemSplitStrategy(),
-                          );
-                        },
-                      ),
+                SlidingPillSwitcher<String>(
+                  selected: state.strategy.id,
+                  options: const [
+                    PillOption(
+                      value: 'by_item',
+                      label: 'Por platos',
+                      icon: Icons.checklist_rounded,
+                    ),
+                    PillOption(
+                      value: 'equal',
+                      label: 'A partes iguales',
+                      icon: Icons.balance_rounded,
                     ),
                   ],
+                  onChanged: (selectedId) {
+                    cubit.setStrategy(
+                      selectedId == 'equal'
+                          ? const EqualSplitStrategy()
+                          : const ByItemSplitStrategy(),
+                    );
+                  },
                 ),
                 if (bill.participants.isEmpty && !isEqualMode) ...[
                   const SizedBox(height: 12),
-                  Card(
-                    color: theme.colorScheme.primaryContainer.withAlpha(110),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: [
-                          Icon(
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.inset,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 16,
+                          backgroundColor: colors.vermutSoft,
+                          child: Icon(
                             Icons.touch_app_rounded,
-                            color: theme.colorScheme.primary,
+                            size: 17,
+                            color: colors.vermut,
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              'Añade comensales arriba y toca sus platos con '
-                              'un pulgar para repartir al céntimo.',
-                              style: theme.textTheme.bodyMedium,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Añade comensales arriba y toca sus platos con '
+                            'un pulgar para repartir al céntimo.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: colors.inkMuted,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 for (final detail in summary.itemDetails) ...[
                   _BillItemTile(
                     bill: bill,
@@ -296,23 +307,26 @@ class _ActiveTableScaffold extends StatelessWidget {
                     isEqualMode: isEqualMode,
                     activeParticipantId: state.activeParticipantId,
                     onTapItem: () {
+                      HapticFeedback.selectionClick();
                       if (isEqualMode || state.activeParticipantId == null) {
                         showItemShareSheet(context, itemId: detail.item.id);
                       } else {
                         cubit.tapItemForActiveParticipant(detail.item.id);
                       }
                     },
-                    onOpenShareSheet: () =>
-                        showItemShareSheet(context, itemId: detail.item.id),
+                    onOpenShareSheet: () {
+                      HapticFeedback.lightImpact();
+                      showItemShareSheet(context, itemId: detail.item.id);
+                    },
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                 ],
                 if (!bill.isLocked) ...[
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
                       onPressed: () => _promptAddItem(context, cubit, bill),
-                      icon: const Icon(Icons.add_rounded),
+                      icon: const Icon(Icons.add_circle_outline_rounded),
                       label: const Text('Añadir plato a la cuenta'),
                     ),
                   ),
@@ -331,7 +345,7 @@ class _ActiveTableScaffold extends StatelessWidget {
           ),
         ],
       ),
-      bottomNavigationBar: _BottomSummaryBar(
+      bottomNavigationBar: _FloatingSummaryDock(
         bill: bill,
         summary: summary,
       ),
@@ -426,6 +440,103 @@ class _ActiveTableScaffold extends StatelessWidget {
   }
 }
 
+/// Compact AppBar QR pill replacing the old full-width green P2P banner.
+/// Displays a clean glowing live dot + guest count while P2P is active without
+/// burning continuous animation frames during long wakelock table sessions.
+class _LiveQrActionButton extends StatelessWidget {
+  const _LiveQrActionButton({
+    required this.state,
+    required this.onPressed,
+  });
+
+  final P2pHostState state;
+  final VoidCallback onPressed;
+
+  bool get _isLive => state is P2pHostActive || state is P2pHostStarting;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.amitasColors;
+    final guestCount = switch (state) {
+      P2pHostActive(:final snapshot) => snapshot.connectedGuestCount,
+      _ => 0,
+    };
+
+    if (!_isLive) {
+      return IconButton(
+        tooltip: 'Invitar a la mesa (QR / Enlace P2P)',
+        style: IconButton.styleFrom(
+          backgroundColor: colors.inset,
+          foregroundColor: colors.ink,
+          minimumSize: const Size(38, 38),
+          padding: EdgeInsets.zero,
+        ),
+        onPressed: onPressed,
+        icon: const Icon(Icons.qr_code_2_rounded, size: 20),
+      );
+    }
+
+    return Tooltip(
+      message: 'Mesa P2P activa · Toca para ver QR o gestionar',
+      child: Material(
+        color: colors.successSoft,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onPressed,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: colors.success.withAlpha(105)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: colors.success,
+                    boxShadow: [
+                      BoxShadow(
+                        color: colors.success.withAlpha(130),
+                        blurRadius: 6,
+                        spreadRadius: 1,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.qr_code_2_rounded,
+                  size: 18,
+                  color: colors.success,
+                ),
+                if (guestCount > 0) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    '$guestCount',
+                    style: AppTheme.tabularPriceStyle(
+                      const TextStyle(fontSize: 12.5),
+                      fontWeight: FontWeight.w800,
+                      color: colors.success,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _TextInputDialog extends StatefulWidget {
   const _TextInputDialog({
     required this.title,
@@ -510,6 +621,7 @@ class _BillItemTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = context.amitasColors;
     final item = detail.item;
     final isPerUnit =
         item.allocationMode == ItemAllocationMode.perUnit && item.quantity > 1;
@@ -521,129 +633,199 @@ class _BillItemTile extends StatelessWidget {
         if (detail.amountByParticipantId.containsKey(p.id)) p,
     ];
 
-    return Card(
-      color: activeHasClaim
-          ? theme.colorScheme.primaryContainer.withAlpha(65)
-          : Colors.white,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTapItem,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        if (item.quantity > 1)
-                          Container(
-                            margin: const EdgeInsets.only(right: 6),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.secondaryContainer,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              '${item.quantity}x',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        Expanded(
-                          child: Text(
-                            item.name,
-                            style: theme.textTheme.bodyLarge?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (assignedParticipants.isEmpty)
-                          Text(
-                            'Sin asignar',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: AppTheme.pendingAmber,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          )
-                        else
-                          for (final p in assignedParticipants)
-                            _DinerPresencePill(
-                              participant: p,
-                              shares: isEqualMode
-                                  ? 1
-                                  : bill.sharesFor(
-                                      itemId: item.id,
-                                      participantId: p.id,
-                                    ),
-                            ),
-                        if (!isEqualMode &&
-                            isPerUnit &&
-                            detail.remainingUnits > 0)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppTheme.pendingAmber.withAlpha(30),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              detail.remainingUnits == 1
-                                  ? 'Falta 1 ud.'
-                                  : 'Faltan ${detail.remainingUnits} uds.',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: AppTheme.pendingAmber,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+    final activeColor = activeParticipantId != null
+        ? bill.participants
+            .where((p) => p.id == activeParticipantId)
+            .map((p) => AppTheme.avatarColorFor(p.colorIndex))
+            .firstOrNull
+        : null;
+
+    final stripeColor = activeHasClaim && activeColor != null
+        ? activeColor
+        : assignedParticipants.isNotEmpty
+            ? AppTheme.avatarColorFor(assignedParticipants.first.colorIndex)
+            : colors.hairline;
+
+    final cardFill = activeHasClaim && activeColor != null
+        ? Color.alphaBlend(activeColor.withAlpha(18), colors.card)
+        : colors.card;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
+        color: cardFill,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: activeHasClaim && activeColor != null
+              ? activeColor.withAlpha(110)
+              : colors.hairline,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTapItem,
+            onLongPress: onOpenShareSheet,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    item.totalPrice.format(),
-                    style: AppTheme.tabularPriceStyle(
-                      theme.textTheme.titleMedium,
-                    ),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    width: assignedParticipants.isNotEmpty ? 4.5 : 0,
+                    color: stripeColor,
                   ),
-                  if (!detail.isFullyAssigned && !isEqualMode)
-                    Text(
-                      '-${detail.unassignedAmount.format()}',
-                      style: AppTheme.tabularPriceStyle(
-                        theme.textTheme.labelSmall,
-                        color: AppTheme.pendingAmber,
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 13, 10, 13),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Row(
+                                  children: [
+                                    if (item.quantity > 1)
+                                      Container(
+                                        margin: const EdgeInsets.only(right: 7),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: colors.inset,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          '${item.quantity}x',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: colors.ink,
+                                          ),
+                                        ),
+                                      ),
+                                    Expanded(
+                                      child: Text(
+                                        item.name,
+                                        style: theme.textTheme.bodyLarge
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: -0.2,
+                                          color: colors.ink,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 5,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (assignedParticipants.isEmpty)
+                                      Text(
+                                        'Sin asignar',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: colors.pending,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      )
+                                    else
+                                      for (final p in assignedParticipants)
+                                        _DinerPresencePill(
+                                          participant: p,
+                                          shares: isEqualMode
+                                              ? 1
+                                              : bill.sharesFor(
+                                                  itemId: item.id,
+                                                  participantId: p.id,
+                                                ),
+                                        ),
+                                    if (!isEqualMode &&
+                                        isPerUnit &&
+                                        detail.remainingUnits > 0)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: colors.pendingSoft,
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                        ),
+                                        child: Text(
+                                          detail.remainingUnits == 1
+                                              ? 'Falta 1 ud.'
+                                              : 'Faltan '
+                                                  '${detail.remainingUnits}'
+                                                  ' uds.',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: colors.pending,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                item.totalPrice.format(),
+                                style: AppTheme.tabularPriceStyle(
+                                  theme.textTheme.titleMedium?.copyWith(
+                                    fontSize: 16,
+                                  ),
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.ink,
+                                ),
+                              ),
+                              if (!detail.isFullyAssigned && !isEqualMode)
+                                Text(
+                                  '-${detail.unassignedAmount.format()}',
+                                  style: AppTheme.tabularPriceStyle(
+                                    const TextStyle(fontSize: 11.5),
+                                    color: colors.pending,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(width: 6),
+                          // Explicit >=44px target for splitting/editing dish.
+                          IconButton(
+                            tooltip: 'Repartir o editar plato',
+                            style: IconButton.styleFrom(
+                              backgroundColor: colors.inset,
+                              foregroundColor: colors.inkMuted,
+                              minimumSize: const Size(38, 38),
+                              padding: EdgeInsets.zero,
+                            ),
+                            onPressed: onOpenShareSheet,
+                            icon: const Icon(Icons.tune_rounded, size: 18),
+                          ),
+                        ],
                       ),
                     ),
+                  ),
                 ],
               ),
-              IconButton(
-                tooltip: 'Repartir o editar plato',
-                onPressed: onOpenShareSheet,
-                icon: const Icon(Icons.tune_rounded, size: 20),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -664,17 +846,17 @@ class _DinerPresencePill extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = AppTheme.avatarColorFor(participant.colorIndex);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.fromLTRB(4, 2.5, 8, 2.5),
       decoration: BoxDecoration(
-        color: color.withAlpha(32),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withAlpha(120)),
+        color: color.withAlpha(28),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withAlpha(90)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           CircleAvatar(
-            radius: 8,
+            radius: 8.5,
             backgroundColor: color,
             child: Text(
               participant.initials,
@@ -685,11 +867,11 @@ class _DinerPresencePill extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 5),
           Text(
             shares > 1 ? '${participant.name} ×$shares' : participant.name,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 11.5,
               fontWeight: FontWeight.w700,
               color: color,
             ),
@@ -700,8 +882,10 @@ class _DinerPresencePill extends StatelessWidget {
   }
 }
 
-class _BottomSummaryBar extends StatelessWidget {
-  const _BottomSummaryBar({
+/// High-contrast floating bottom dock (zero `BackdropFilter` for solid 60 fps)
+/// whose CTA button morphs from Vermut to Olive/Mint once the bill balances.
+class _FloatingSummaryDock extends StatelessWidget {
+  const _FloatingSummaryDock({
     required this.bill,
     required this.summary,
   });
@@ -711,56 +895,113 @@ class _BottomSummaryBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.amitasColors;
+    final isBalanced = summary.isFullyAssigned;
+    final ctaBg = isBalanced ? colors.success : colors.vermut;
+    final ctaFg =
+        Theme.of(context).brightness == Brightness.dark && isBalanced
+            ? const Color(0xFF0A1F16)
+            : Colors.white;
+
     return SafeArea(
       top: false,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          border: Border(
-            top: BorderSide(
-              color: theme.colorScheme.outlineVariant.withAlpha(130),
-            ),
-          ),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Total cuenta',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  Text(
-                    summary.grandTotal.format(),
-                    style: AppTheme.tabularPriceStyle(
-                      theme.textTheme.titleLarge,
-                    ),
-                  ),
-                ],
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(18, 10, 10, 10),
+          decoration: BoxDecoration(
+            color: colors.dockSurface,
+            borderRadius: BorderRadius.circular(28),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withAlpha(42),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
               ),
-            ),
-            FilledButton.icon(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SummaryExportPage(
-                      bill: bill,
-                      summary: summary,
+            ],
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Total cuenta',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: colors.dockOnSurface.withAlpha(175),
+                      ),
+                    ),
+                    Text(
+                      summary.grandTotal.format(),
+                      style: AppTheme.tabularPriceStyle(
+                        const TextStyle(fontSize: 21, letterSpacing: -0.5),
+                        fontWeight: FontWeight.w800,
+                        color: colors.dockOnSurface,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                decoration: BoxDecoration(
+                  color: ctaBg,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SummaryExportPage(
+                            bill: bill,
+                            summary: summary,
+                          ),
+                        ),
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 13,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isBalanced
+                                ? Icons.check_rounded
+                                : Icons.ios_share_rounded,
+                            size: 18,
+                            color: ctaFg,
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            'Resumen y compartir',
+                            style: TextStyle(
+                              color: ctaFg,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                );
-              },
-              icon: const Icon(Icons.ios_share_rounded, size: 20),
-              label: const Text('Resumen y compartir'),
-            ),
-          ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

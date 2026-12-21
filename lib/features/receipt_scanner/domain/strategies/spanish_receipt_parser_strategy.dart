@@ -1332,6 +1332,13 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
 
   String _cleanDescription(String input) {
     return input
+        .replaceAll(
+          RegExp(
+            r'\s+(?:IVA\s*)?\(?(?:4|6|10|13|21|23)(?:[.,]0+)?\s*%\)?$',
+            caseSensitive: false,
+          ),
+          '',
+        )
         .replaceAll(RegExp(r'\s+'), ' ')
         .replaceAll(RegExp(r'^[-:*•·.\s]+'), '')
         .replaceAll(RegExp(r'[-:*•·\s]+$'), '')

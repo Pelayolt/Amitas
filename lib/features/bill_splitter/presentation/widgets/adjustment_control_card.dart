@@ -1,12 +1,14 @@
 import 'package:amitas/core/money/money.dart';
+import 'package:amitas/core/theme/amitas_widgets.dart';
 import 'package:amitas/core/theme/app_theme.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_adjustment.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_split_summary.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-/// Proportional tip and discount slider card rendered cleanly without
-/// performing any financial arithmetic in the widget layer.
+/// Modern proportional tip and discount control card using our sliding pill
+/// switcher, crisp quick-percentage pills, and haptic slider.
 class AdjustmentControlCard extends StatefulWidget {
   /// Creates an [AdjustmentControlCard].
   const AdjustmentControlCard({
@@ -62,7 +64,7 @@ class _AdjustmentControlCardState extends State<AdjustmentControlCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.amitasColors;
     final isLocked = widget.bill.isLocked;
     final isTip = _selectedKind == AdjustmentKind.tip;
     final currentPercent =
@@ -70,54 +72,56 @@ class _AdjustmentControlCardState extends State<AdjustmentControlCard> {
     final maxPercent = isTip ? 25 : 50;
     final activeAmount =
         isTip ? widget.summary.tipTotal : widget.summary.discountTotal;
+    final isFixed = isTip
+        ? widget.bill.tip is FixedAmountAdjustment
+        : widget.bill.discount is FixedAmountAdjustment;
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
                 Expanded(
-                  child: SegmentedButton<AdjustmentKind>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(
-                        value: AdjustmentKind.tip,
-                        label: Text('Propina'),
-                      ),
-                      ButtonSegment(
+                  child: SlidingPillSwitcher<AdjustmentKind>(
+                    height: 40,
+                    selected: _selectedKind,
+                    options: const [
+                      PillOption(value: AdjustmentKind.tip, label: 'Propina'),
+                      PillOption(
                         value: AdjustmentKind.discount,
-                        label: Text('Descuento'),
+                        label: 'Descuento',
                       ),
                     ],
-                    selected: {_selectedKind},
-                    onSelectionChanged: (selection) {
-                      setState(() => _selectedKind = selection.first);
-                    },
+                    onChanged: (next) => setState(() => _selectedKind = next),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 12),
                 Text(
-                  isTip
-                      ? '+${activeAmount.format()}'
-                      : activeAmount.format(),
+                  isTip ? '+${activeAmount.format()}' : activeAmount.format(),
                   style: AppTheme.tabularPriceStyle(
-                    theme.textTheme.titleMedium,
-                    color: isTip
-                        ? theme.colorScheme.primary
-                        : AppTheme.balancedGreen,
+                    const TextStyle(fontSize: 17),
+                    fontWeight: FontWeight.w800,
+                    color: isTip ? colors.vermut : colors.success,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             Row(
               children: [
-                Text(
-                  '$currentPercent %',
-                  style: AppTheme.tabularPriceStyle(theme.textTheme.labelLarge),
+                SizedBox(
+                  width: 44,
+                  child: Text(
+                    '$currentPercent %',
+                    style: AppTheme.tabularPriceStyle(
+                      const TextStyle(fontSize: 14),
+                      fontWeight: FontWeight.w800,
+                      color: colors.ink,
+                    ),
+                  ),
                 ),
                 Expanded(
                   child: Slider(
@@ -129,6 +133,9 @@ class _AdjustmentControlCardState extends State<AdjustmentControlCard> {
                         ? null
                         : (value) {
                             final intPercent = value.round();
+                            if (intPercent != currentPercent) {
+                              HapticFeedback.selectionClick();
+                            }
                             if (isTip) {
                               widget.onTipPercentChanged(intPercent);
                             } else {
@@ -139,24 +146,39 @@ class _AdjustmentControlCardState extends State<AdjustmentControlCard> {
                 ),
                 IconButton(
                   tooltip: 'Importe fijo (€)',
+                  style: IconButton.styleFrom(
+                    backgroundColor:
+                        isFixed ? colors.vermutSoft : colors.inset,
+                    foregroundColor: isFixed ? colors.vermut : colors.ink,
+                    minimumSize: const Size(38, 38),
+                    padding: EdgeInsets.zero,
+                  ),
                   onPressed: isLocked ? null : () => _promptFixedAmount(isTip),
-                  icon: const Icon(Icons.euro_rounded, size: 20),
+                  icon: const Icon(Icons.euro_rounded, size: 18),
                 ),
               ],
             ),
+            const SizedBox(height: 6),
             Wrap(
               spacing: 8,
+              runSpacing: 6,
               children: [
                 for (final preset in const [0, 5, 10, 15])
                   ChoiceChip(
+                    showCheckmark: false,
                     label: Text('$preset %'),
-                    selected: currentPercent == preset &&
-                        (isTip
-                            ? widget.bill.tip is! FixedAmountAdjustment
-                            : widget.bill.discount is! FixedAmountAdjustment),
+                    selected: currentPercent == preset && !isFixed,
+                    labelStyle: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      color: currentPercent == preset && !isFixed
+                          ? colors.vermut
+                          : colors.ink,
+                    ),
                     onSelected: isLocked
                         ? null
                         : (_) {
+                            HapticFeedback.selectionClick();
                             if (isTip) {
                               widget.onTipPercentChanged(preset);
                             } else {

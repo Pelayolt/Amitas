@@ -1,10 +1,13 @@
+import 'package:amitas/core/theme/amitas_widgets.dart';
 import 'package:amitas/core/theme/app_theme.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_split_summary.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/participant.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-/// Horizontal strip of quick table diners with live running totals and
-/// 1-thumb selection highlight.
+/// Instagram Stories–inspired horizontal diner strip with circular 54px
+/// avatars, crisp selection ring, live tabular totals cleanly underneath, and a
+/// circular dashed `+` button.
 class DinersStrip extends StatelessWidget {
   /// Creates a [DinersStrip].
   const DinersStrip({
@@ -30,46 +33,60 @@ class DinersStrip extends StatelessWidget {
   /// Whether the bill is locked against edits.
   final bool isLocked;
 
-  /// Called when tapping a diner chip.
+  /// Called when tapping a diner avatar.
   final ValueChanged<String> onSelectParticipant;
 
   /// Called when tapping "+ Comensal".
   final VoidCallback onAddParticipant;
 
-  /// Called when long-pressing a diner chip to remove them.
+  /// Called when long-pressing a diner avatar to remove them.
   final ValueChanged<Participant> onRemoveParticipant;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.amitasColors;
 
-    return Container(
-      height: 82,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(
-          bottom: BorderSide(
-            color: theme.colorScheme.outlineVariant.withAlpha(120),
-          ),
-        ),
-      ),
+    return SizedBox(
+      height: 106,
       child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
         scrollDirection: Axis.horizontal,
         itemCount: participants.length + (isLocked ? 0 : 1),
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        separatorBuilder: (_, __) => const SizedBox(width: 14),
         itemBuilder: (context, index) {
           if (index == participants.length) {
-            return OutlinedButton.icon(
-              onPressed: onAddParticipant,
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                HapticFeedback.lightImpact();
+                onAddParticipant();
+              },
+              child: SizedBox(
+                width: 68,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IgnorePointer(
+                      child: DashedCircleButton(
+                        icon: Icons.add_rounded,
+                        onTap: onAddParticipant,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Comensal',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: colors.vermut,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
                 ),
               ),
-              icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-              label: const Text('Comensal'),
             );
           }
 
@@ -78,69 +95,78 @@ class DinersStrip extends StatelessWidget {
           final isSelected = participant.id == activeParticipantId;
           final avatarColor = AppTheme.avatarColorFor(participant.colorIndex);
 
-          return Material(
-            color: isSelected ? avatarColor.withAlpha(28) : Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => onSelectParticipant(participant.id),
-              onLongPress:
-                  isLocked ? null : () => onRemoveParticipant(participant),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isSelected
-                        ? avatarColor
-                        : theme.colorScheme.outlineVariant.withAlpha(140),
-                    width: isSelected ? 2 : 1,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircleAvatar(
-                      radius: 16,
-                      backgroundColor: avatarColor,
-                      child: Text(
-                        participant.initials,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
+          return GestureDetector(
+            onTap: () {
+              HapticFeedback.lightImpact();
+              onSelectParticipant(participant.id);
+            },
+            onLongPress: isLocked
+                ? null
+                : () {
+                    HapticFeedback.mediumImpact();
+                    onRemoveParticipant(participant);
+                  },
+            child: SizedBox(
+              width: 68,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  AnimatedScale(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutBack,
+                    scale: isSelected ? 1.07 : 1.0,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      width: 54,
+                      height: 54,
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isSelected
+                              ? avatarColor
+                              : colors.hairline,
+                          width: isSelected ? 2.6 : 1.2,
+                        ),
+                      ),
+                      child: CircleAvatar(
+                        backgroundColor: avatarColor,
+                        child: Text(
+                          participant.initials,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                          ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          participant.name,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          share?.total.format() ?? '0,00 €',
-                          style: AppTheme.tabularPriceStyle(
-                            theme.textTheme.bodySmall,
-                            fontWeight: FontWeight.w600,
-                            color: isSelected
-                                ? avatarColor
-                                : theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    participant.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight:
+                          isSelected ? FontWeight.w800 : FontWeight.w600,
+                      color: isSelected ? colors.ink : colors.inkMuted,
                     ),
-                  ],
-                ),
+                  ),
+                  Text(
+                    share?.total.format() ?? '0,00 €',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.tabularPriceStyle(
+                      const TextStyle(fontSize: 11),
+                      fontWeight:
+                          isSelected ? FontWeight.w800 : FontWeight.w600,
+                      color: isSelected ? avatarColor : colors.inkMuted,
+                    ),
+                  ),
+                ],
               ),
             ),
           );

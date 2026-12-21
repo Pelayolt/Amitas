@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:amitas/core/di/service_locator.dart';
 import 'package:amitas/core/result/result.dart';
+import 'package:amitas/core/theme/amitas_widgets.dart';
 import 'package:amitas/core/theme/app_theme.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_item.dart';
 import 'package:amitas/features/bill_splitter/presentation/cubit/bill_splitter_cubit.dart';
@@ -15,66 +16,120 @@ import 'package:amitas/features/receipt_scanner/presentation/cubit/receipt_scann
 import 'package:amitas/features/receipt_scanner/presentation/cubit/receipt_scanner_state.dart';
 import 'package:amitas/features/receipt_scanner/presentation/widgets/item_editor_sheet.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-/// App landing screen implementing the instant offline-first flow:
-/// Photo / Gallery -> Editable list of receipt items -> Tactile Table.
+/// App landing screen implementing the instant offline-first flow with the
+/// **«Sobremesa Atlántica»** visual identity:
+/// Branded Bento Hero -> Editable Receipt Review -> Tactile Table.
 class ReceiptCapturePage extends StatelessWidget {
   /// Creates a [ReceiptCapturePage].
   const ReceiptCapturePage({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.amitasColors;
+
     return BlocBuilder<ReceiptScannerCubit, ReceiptScannerState>(
       builder: (context, state) {
         return Scaffold(
           appBar: AppBar(
-            title: const Text('A Mitas'),
+            titleSpacing: 16,
+            title: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AmitasMark(size: 28),
+                SizedBox(width: 9),
+                Text('A Mitas'),
+              ],
+            ),
             actions: [
               if (state is ReceiptScannerLoaded &&
                   state.sourceImagePath != null &&
-                  File(state.sourceImagePath!).existsSync())
+                  File(state.sourceImagePath!).existsSync()) ...[
                 IconButton(
                   tooltip: 'Ver foto del ticket',
+                  style: IconButton.styleFrom(
+                    backgroundColor: colors.inset,
+                    foregroundColor: colors.ink,
+                    minimumSize: const Size(38, 38),
+                    padding: EdgeInsets.zero,
+                  ),
                   onPressed: () => _showReceiptPhotoDialog(
                     context,
                     state.sourceImagePath!,
                   ),
-                  icon: const Icon(Icons.image_search_rounded),
+                  icon: const Icon(Icons.image_search_rounded, size: 19),
                 ),
-              if (state is ReceiptScannerLoaded)
+                const SizedBox(width: 6),
+              ],
+              if (state is ReceiptScannerLoaded) ...[
                 IconButton(
                   tooltip: 'Escanear otro ticket',
+                  style: IconButton.styleFrom(
+                    backgroundColor: colors.inset,
+                    foregroundColor: colors.ink,
+                    minimumSize: const Size(38, 38),
+                    padding: EdgeInsets.zero,
+                  ),
                   onPressed: () => context.read<ReceiptScannerCubit>().reset(),
-                  icon: const Icon(Icons.document_scanner_outlined),
+                  icon: const Icon(Icons.document_scanner_outlined, size: 19),
                 ),
+                const SizedBox(width: 6),
+              ],
               IconButton(
                 tooltip: 'Historial offline',
+                style: IconButton.styleFrom(
+                  backgroundColor: colors.inset,
+                  foregroundColor: colors.ink,
+                  minimumSize: const Size(38, 38),
+                  padding: EdgeInsets.zero,
+                ),
                 onPressed: () {
+                  HapticFeedback.lightImpact();
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const HistoryPage(),
                     ),
                   );
                 },
-                icon: const Icon(Icons.history_rounded),
+                icon: const Icon(Icons.history_rounded, size: 20),
               ),
+              const SizedBox(width: 6),
+              const ThemeToggleButton(),
+              const SizedBox(width: 12),
             ],
           ),
           body: SafeArea(
             child: switch (state) {
               ReceiptScannerInitial() => const _InitialCaptureView(),
               ReceiptScannerScanning(:final statusMessage) => Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const CircularProgressIndicator(),
-                      const SizedBox(height: 16),
-                      Text(
-                        statusMessage,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ],
+                  child: Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const AmitasMark(size: 56),
+                        const SizedBox(height: 22),
+                        SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.8,
+                            color: colors.vermut,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          statusMessage,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ReceiptScannerError(:final failure) => Center(
@@ -82,30 +137,38 @@ class ReceiptCapturePage extends StatelessWidget {
                     padding: const EdgeInsets.all(24),
                     child: Card(
                       child: Padding(
-                        padding: const EdgeInsets.all(20),
+                        padding: const EdgeInsets.all(22),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Icon(
-                              Icons.error_outline_rounded,
-                              size: 44,
-                              color: Theme.of(context).colorScheme.error,
+                            CircleAvatar(
+                              radius: 28,
+                              backgroundColor:
+                                  Theme.of(context).colorScheme.errorContainer,
+                              child: Icon(
+                                Icons.error_outline_rounded,
+                                size: 30,
+                                color: Theme.of(context).colorScheme.error,
+                              ),
                             ),
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 14),
                             Text(
                               failure.message,
                               textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.titleMedium,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
                             ),
-                            const SizedBox(height: 18),
+                            const SizedBox(height: 20),
                             FilledButton.icon(
                               onPressed: () =>
                                   context.read<ReceiptScannerCubit>().reset(),
                               icon: const Icon(Icons.refresh_rounded),
                               label: const Text('Volver a intentar'),
                             ),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 10),
                             OutlinedButton.icon(
                               onPressed: () => context
                                   .read<ReceiptScannerCubit>()
@@ -134,115 +197,332 @@ class _InitialCaptureView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = context.amitasColors;
     final cubit = context.read<ReceiptScannerCubit>();
 
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  width: 56,
-                  height: 56,
-                  alignment: Alignment.centerLeft,
-                  child: CircleAvatar(
-                    radius: 28,
-                    backgroundColor: AppTheme.brandSeed.withAlpha(28),
-                    child: const Icon(
-                      Icons.receipt_long_rounded,
-                      color: AppTheme.brandSeed,
-                      size: 30,
+        // Iconic Hero Bento Card with subtle viewfinder corners
+        Container(
+          decoration: BoxDecoration(
+            color: colors.heroSurface,
+            borderRadius: BorderRadius.circular(28),
+            border: Theme.of(context).brightness == Brightness.dark
+                ? Border.all(color: colors.hairline)
+                : null,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withAlpha(32),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: CustomPaint(
+            painter: ViewfinderCornerPainter(
+              color: colors.heroOnSurface.withAlpha(55),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 24, 22, 22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.heroOnSurface.withAlpha(22),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.bolt_rounded,
+                              size: 14,
+                              color: colors.vermut,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '100 % OFFLINE · AL CÉNTIMO',
+                              style: TextStyle(
+                                color: colors.heroOnSurface.withAlpha(225),
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.9,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Foto al ticket y a repartir',
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      color: colors.heroOnSurface,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 26,
+                      height: 1.15,
+                      letterSpacing: -0.7,
                     ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'Foto al ticket y a repartir',
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
+                  const SizedBox(height: 8),
+                  Text(
+                    'Sin cuentas, sin nube ni esperas. Escanea el ticket en tu '
+                    'móvil y reparte en segundos.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.heroOnSurface.withAlpha(185),
+                      height: 1.4,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Sin cuentas, sin nube y al céntimo. El OCR corre 100 % en '
-                  'tu móvil.',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 22),
-                FilledButton.icon(
-                  onPressed: () =>
-                      cubit.scanFromOrigin(ReceiptImageOrigin.camera),
-                  icon: const Icon(Icons.camera_alt_rounded),
-                  label: const Text('Hacer foto al ticket'),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () =>
-                            cubit.scanFromOrigin(ReceiptImageOrigin.gallery),
-                        icon: const Icon(Icons.photo_library_outlined),
-                        label: const Text('Galería'),
+                  const SizedBox(height: 22),
+                  Material(
+                    color: colors.vermut,
+                    borderRadius: BorderRadius.circular(22),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: () {
+                        HapticFeedback.mediumImpact();
+                        cubit.scanFromOrigin(ReceiptImageOrigin.camera);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 17,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(7),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withAlpha(42),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.camera_alt_rounded,
+                                size: 20,
+                                color: colors.onVermut,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Text(
+                              'Hacer foto al ticket',
+                              style: TextStyle(
+                                color: colors.onVermut,
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: cubit.startManualReceipt,
-                        icon: const Icon(Icons.edit_note_rounded),
-                        label: const Text('A mano'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-        const SizedBox(height: 20),
-        Text(
-          'Probar al instante (tickets de ejemplo)',
-          style: theme.textTheme.labelLarge?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+        const SizedBox(height: 12),
+        // Two tactile Bento secondary action tiles
+        Row(
           children: [
-            ActionChip(
-              avatar: const Icon(Icons.restaurant_rounded, size: 18),
-              label: const Text('Pulpería O Faro'),
-              onPressed: () =>
-                  cubit.scanDemoPreset(FakeReceiptPreset.galicianPulperia),
+            Expanded(
+              child: _BentoActionTile(
+                icon: Icons.photo_library_rounded,
+                label: 'Galería',
+                subtitle: 'Elegir foto',
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  cubit.scanFromOrigin(ReceiptImageOrigin.gallery);
+                },
+              ),
             ),
-            ActionChip(
-              avatar: const Icon(Icons.local_offer_outlined, size: 18),
-              label: const Text('Brasería (-10 %)'),
-              onPressed: () =>
-                  cubit.scanDemoPreset(FakeReceiptPreset.tpvWithDiscount),
-            ),
-            ActionChip(
-              avatar: const Icon(Icons.shopping_basket_outlined, size: 18),
-              label: const Text('Supermercado'),
-              onPressed: () =>
-                  cubit.scanDemoPreset(FakeReceiptPreset.supermarketTicket),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _BentoActionTile(
+                icon: Icons.edit_note_rounded,
+                label: 'A mano',
+                subtitle: 'Sin foto',
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  cubit.startManualReceipt();
+                },
+              ),
             ),
           ],
         ),
         const SizedBox(height: 24),
+        Text(
+          'PROBAR AL INSTANTE',
+          style: TextStyle(
+            color: colors.inkMuted,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.9,
+          ),
+        ),
+        const SizedBox(height: 10),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _DemoPillButton(
+                icon: Icons.restaurant_rounded,
+                label: 'Pulpería O Faro',
+                onTap: () =>
+                    cubit.scanDemoPreset(FakeReceiptPreset.galicianPulperia),
+              ),
+              const SizedBox(width: 8),
+              _DemoPillButton(
+                icon: Icons.local_offer_outlined,
+                label: 'Brasería (-10 %)',
+                onTap: () =>
+                    cubit.scanDemoPreset(FakeReceiptPreset.tpvWithDiscount),
+              ),
+              const SizedBox(width: 8),
+              _DemoPillButton(
+                icon: Icons.shopping_basket_outlined,
+                label: 'Supermercado',
+                onTap: () =>
+                    cubit.scanDemoPreset(FakeReceiptPreset.supermarketTicket),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
         const _RecentHistoryPreview(),
       ],
+    );
+  }
+}
+
+class _BentoActionTile extends StatelessWidget {
+  const _BentoActionTile({
+    required this.icon,
+    required this.label,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.amitasColors;
+    return Material(
+      color: colors.card,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: colors.hairline),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: colors.inset,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(icon, size: 20, color: colors.ink),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: colors.ink,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DemoPillButton extends StatelessWidget {
+  const _DemoPillButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.amitasColors;
+    return Material(
+      color: colors.card,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: colors.hairline),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: colors.vermut),
+              const SizedBox(width: 7),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: colors.ink,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -252,7 +532,7 @@ class _RecentHistoryPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.amitasColors;
     return BlocBuilder<HistoryCubit, HistoryState>(
       builder: (context, state) {
         if (state is! HistoryLoaded || state.entries.isEmpty) {
@@ -266,10 +546,12 @@ class _RecentHistoryPreview extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Cuentas recientes',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w700,
+                  'CUENTAS RECIENTES',
+                  style: TextStyle(
+                    color: colors.inkMuted,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.9,
                   ),
                 ),
                 TextButton(
@@ -284,28 +566,70 @@ class _RecentHistoryPreview extends StatelessWidget {
                 ),
               ],
             ),
-            for (final entry in recent) ...[
-              Card(
-                child: ListTile(
-                  title: Text(
-                    entry.title,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    '${entry.itemCount} art. · '
-                    '${entry.participantCount} comensales',
-                  ),
-                  trailing: Text(
-                    entry.grandTotal.format(),
-                    style: AppTheme.tabularPriceStyle(
-                      theme.textTheme.titleMedium,
-                    ),
-                  ),
-                  onTap: () => _reopenSavedBill(context, entry.id),
+            const SizedBox(height: 4),
+            // WhatsApp-style grouped list container
+            Container(
+              decoration: BoxDecoration(
+                color: colors.card,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: colors.hairline),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: Column(
+                  children: [
+                    for (var i = 0; i < recent.length; i++) ...[
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 4,
+                        ),
+                        leading: CircleAvatar(
+                          radius: 19,
+                          backgroundColor: colors.inset,
+                          child: Icon(
+                            Icons.receipt_long_rounded,
+                            size: 18,
+                            color: colors.vermut,
+                          ),
+                        ),
+                        title: Text(
+                          recent[i].title,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: colors.ink,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '${recent[i].itemCount} art. · '
+                          '${recent[i].participantCount} comensales',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colors.inkMuted,
+                          ),
+                        ),
+                        trailing: Text(
+                          recent[i].grandTotal.format(),
+                          style: AppTheme.tabularPriceStyle(
+                            const TextStyle(fontSize: 15.5),
+                            fontWeight: FontWeight.w800,
+                            color: colors.ink,
+                          ),
+                        ),
+                        onTap: () => _reopenSavedBill(context, recent[i].id),
+                      ),
+                      if (i < recent.length - 1)
+                        Divider(
+                          height: 1,
+                          indent: 68,
+                          endIndent: 16,
+                          color: colors.hairline,
+                        ),
+                    ],
+                  ],
                 ),
               ),
-              const SizedBox(height: 8),
-            ],
+            ),
           ],
         );
       },
@@ -336,19 +660,21 @@ class _EditableReceiptView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = context.amitasColors;
     final cubit = context.read<ReceiptScannerCubit>();
 
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
           child: Card(
             child: Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
               child: Row(
                 children: [
                   Expanded(
                     child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
                       onTap: () => _promptEditTitle(context, cubit),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -359,23 +685,29 @@ class _EditableReceiptView extends StatelessWidget {
                                 child: Text(
                                   state.title,
                                   style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w700,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.3,
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              const Icon(Icons.edit_outlined, size: 16),
+                              Icon(
+                                Icons.edit_outlined,
+                                size: 16,
+                                color: colors.inkMuted,
+                              ),
                             ],
                           ),
-                          const SizedBox(height: 2),
+                          const SizedBox(height: 3),
                           Text(
                             state.detectedDiscount != null
                                 ? '${state.items.length} artículos · '
                                     'Dto. -${state.detectedDiscount!.format()}'
                                 : '${state.items.length} artículos detectados',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: colors.inkMuted,
                             ),
                           ),
                         ],
@@ -385,7 +717,9 @@ class _EditableReceiptView extends StatelessWidget {
                   Text(
                     state.netItemsTotal.format(),
                     style: AppTheme.tabularPriceStyle(
-                      theme.textTheme.titleLarge,
+                      const TextStyle(fontSize: 22, letterSpacing: -0.5),
+                      fontWeight: FontWeight.w800,
+                      color: colors.ink,
                     ),
                   ),
                 ],
@@ -400,17 +734,15 @@ class _EditableReceiptView extends StatelessWidget {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppTheme.pendingAmber.withAlpha(28),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: AppTheme.pendingAmber.withAlpha(90),
-                ),
+                color: colors.pendingSoft,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: colors.pending.withAlpha(90)),
               ),
               child: Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.warning_amber_rounded,
-                    color: AppTheme.pendingAmber,
+                    color: colors.pending,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -424,9 +756,10 @@ class _EditableReceiptView extends StatelessWidget {
                             '(${state.reportedTotal!.format()}). '
                             'Toca cualquier línea para corregirla.';
                       }(),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: AppTheme.pendingAmber,
-                        fontWeight: FontWeight.w600,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: colors.pending,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
@@ -439,39 +772,52 @@ class _EditableReceiptView extends StatelessWidget {
               ? Center(
                   child: Text(
                     'Pulsa "+ Plato" para añadir líneas a la cuenta.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                    style: TextStyle(color: colors.inkMuted),
                   ),
                 )
               : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
                   itemCount: state.items.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
                     final item = state.items[index];
                     return Card(
                       child: ListTile(
+                        contentPadding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
                         onTap: () => _editItem(context, cubit, item),
-                        leading: CircleAvatar(
-                          radius: 16,
-                          backgroundColor: theme.colorScheme.secondaryContainer,
+                        leading: Container(
+                          width: 34,
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: colors.inset,
+                            borderRadius: BorderRadius.circular(11),
+                          ),
                           child: Text(
                             '${item.quantity}x',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: colors.ink,
                             ),
                           ),
                         ),
                         title: Text(
                           item.name,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: colors.ink,
+                          ),
                         ),
                         subtitle: Text(
                           item.allocationMode == ItemAllocationMode.perUnit &&
                                   item.quantity > 1
                               ? 'Por unidades'
                               : 'Individual o al centro',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.inkMuted,
+                          ),
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -479,13 +825,22 @@ class _EditableReceiptView extends StatelessWidget {
                             Text(
                               item.totalPrice.format(),
                               style: AppTheme.tabularPriceStyle(
-                                theme.textTheme.titleMedium,
+                                const TextStyle(fontSize: 15.5),
+                                fontWeight: FontWeight.w800,
+                                color: colors.ink,
                               ),
                             ),
                             IconButton(
                               tooltip: 'Eliminar línea',
-                              onPressed: () => cubit.removeItem(item.id),
-                              icon: const Icon(Icons.close_rounded, size: 20),
+                              onPressed: () {
+                                HapticFeedback.lightImpact();
+                                cubit.removeItem(item.id);
+                              },
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 19,
+                                color: colors.inkMuted,
+                              ),
                             ),
                           ],
                         ),
@@ -494,34 +849,71 @@ class _EditableReceiptView extends StatelessWidget {
                   },
                 ),
         ),
-        Container(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            border: Border(
-              top: BorderSide(
-                color: theme.colorScheme.outlineVariant.withAlpha(130),
-              ),
-            ),
-          ),
-          child: Row(
-            children: [
-              OutlinedButton.icon(
-                onPressed: () => _addItem(context, cubit),
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('Plato'),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: state.items.isEmpty
-                      ? null
-                      : () => _proceedToTable(context, state),
-                  icon: const Icon(Icons.arrow_forward_rounded),
-                  label: const Text('Repartir cuenta'),
+        // Floating elevated bottom action dock
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: colors.dockSurface,
+              borderRadius: BorderRadius.circular(28),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withAlpha(38),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
                 ),
-              ),
-            ],
+              ],
+            ),
+            child: Row(
+              children: [
+                Material(
+                  color: colors.dockOnSurface.withAlpha(22),
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => _addItem(context, cubit),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 13,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.add_rounded,
+                            size: 19,
+                            color: colors.dockOnSurface,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Plato',
+                            style: TextStyle(
+                              color: colors.dockOnSurface,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: state.items.isEmpty
+                        ? null
+                        : () {
+                            HapticFeedback.mediumImpact();
+                            _proceedToTable(context, state);
+                          },
+                    icon: const Icon(Icons.arrow_forward_rounded, size: 19),
+                    label: const Text('Repartir cuenta'),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],

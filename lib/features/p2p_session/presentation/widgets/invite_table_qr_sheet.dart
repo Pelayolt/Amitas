@@ -1,16 +1,24 @@
+import 'dart:async';
+
 import 'package:amitas/core/di/service_locator.dart';
+import 'package:amitas/core/theme/amitas_widgets.dart';
 import 'package:amitas/core/theme/app_theme.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
 import 'package:amitas/features/p2p_session/presentation/cubit/invite_link_cubit.dart';
 import 'package:amitas/features/p2p_session/presentation/cubit/invite_link_state.dart';
 import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_cubit.dart';
+import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-/// Opens the stateless + live P2P QR & shareable link modal sheet for inviting
-/// table guests to `/web_guest` on GitHub Pages without any backend server.
+/// Opens the Apple Wallet–style QR Pass & live P2P management modal sheet.
+///
+/// The QR card is ALWAYS rendered on crisp warm ivory (`#FFFDF9`) even in Dark
+/// mode for infallible scanning in dimly lit restaurants, and houses all live
+/// session controls (connected count, reconnect, stop) cleanly inside the sheet
+/// so `BillTablePage` stays completely uncluttered.
 Future<void> showInviteTableQrSheet(
   BuildContext context, {
   required Bill bill,
@@ -51,6 +59,7 @@ class _InviteTableQrSheetBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = context.amitasColors;
 
     return BlocConsumer<InviteLinkCubit, InviteLinkState>(
       listenWhen: (previous, current) =>
@@ -85,6 +94,8 @@ class _InviteTableQrSheetBody extends StatelessWidget {
               children: [
                 Row(
                   children: [
+                    const AmitasMark(size: 32),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -93,14 +104,13 @@ class _InviteTableQrSheetBody extends StatelessWidget {
                             'Invitar a la mesa',
                             style: theme.textTheme.titleLarge?.copyWith(
                               fontWeight: FontWeight.w800,
+                              letterSpacing: -0.4,
                             ),
                           ),
-                          const SizedBox(height: 2),
                           Text(
-                            'Tus amigos abren el ticket en el navegador sin '
-                            'instalar nada ni subir datos a servidores.',
+                            'Sin apps, sin registro y 100 % directo',
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
+                              color: colors.inkMuted,
                             ),
                           ),
                         ],
@@ -108,6 +118,10 @@ class _InviteTableQrSheetBody extends StatelessWidget {
                     ),
                     IconButton(
                       tooltip: 'Configurar URL de GitHub Pages',
+                      style: IconButton.styleFrom(
+                        backgroundColor: colors.inset,
+                        foregroundColor: colors.ink,
+                      ),
                       onPressed: () => _promptBaseUrl(
                         context,
                         cubit,
@@ -117,96 +131,116 @@ class _InviteTableQrSheetBody extends StatelessWidget {
                           InviteLinkInitial() => '',
                         },
                       ),
-                      icon: const Icon(Icons.link_rounded),
+                      icon: const Icon(Icons.link_rounded, size: 20),
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 switch (state) {
                   InviteLinkInitial() => const Padding(
                       padding: EdgeInsets.symmetric(vertical: 40),
                       child: Center(child: CircularProgressIndicator()),
                     ),
-                  InviteLinkError(:final failure) => Card(
-                      color: theme.colorScheme.errorContainer.withAlpha(110),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            Icon(
-                              Icons.warning_amber_rounded,
-                              color: theme.colorScheme.error,
-                              size: 36,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              failure.message,
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodyMedium,
-                            ),
-                          ],
-                        ),
+                  InviteLinkError(:final failure) => Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.errorContainer,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Column(
+                        children: [
+                          Icon(
+                            Icons.warning_amber_rounded,
+                            color: theme.colorScheme.error,
+                            size: 36,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            failure.message,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                        ],
                       ),
                     ),
                   InviteLinkReady(:final link) => Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        // Apple Wallet–style QR Pass: always crisp warm ivory
+                        // so dark-restaurant scanning works on the first try.
                         Center(
                           child: Container(
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
                             decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(20),
+                              color: const Color(0xFFFFFDF9),
+                              borderRadius: BorderRadius.circular(24),
                               border: Border.all(
-                                color: theme.colorScheme.outlineVariant,
+                                color: const Color(0xFFE2D9C8),
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black.withAlpha(14),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 6),
+                                  color: Colors.black.withAlpha(24),
+                                  blurRadius: 24,
+                                  offset: const Offset(0, 10),
                                 ),
                               ],
                             ),
-                            child: QrImageView(
-                              data: link.urlString,
-                              size: 224,
-                              backgroundColor: Colors.white,
-                              errorCorrectionLevel: link.isQrCompact
-                                  ? QrErrorCorrectLevel.M
-                                  : QrErrorCorrectLevel.L,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                QrImageView(
+                                  data: link.urlString,
+                                  size: 188,
+                                  backgroundColor: const Color(0xFFFFFDF9),
+                                  eyeStyle: const QrEyeStyle(
+                                    eyeShape: QrEyeShape.circle,
+                                    color: AppTheme.atlanticInk,
+                                  ),
+                                  dataModuleStyle: const QrDataModuleStyle(
+                                    dataModuleShape: QrDataModuleShape.circle,
+                                    color: AppTheme.atlanticInk,
+                                  ),
+                                  errorCorrectionLevel: link.isQrCompact
+                                      ? QrErrorCorrectLevel.M
+                                      : QrErrorCorrectLevel.L,
+                                ),
+                                const SizedBox(height: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF6F1E7),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    'SALA ${link.roomId.toUpperCase()}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.9,
+                                      color: AppTheme.atlanticInk,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            _InfoPill(
-                              icon: Icons.lock_outline_rounded,
-                              label: 'Sala ${link.roomId}',
-                              color: AppTheme.balancedGreen,
-                            ),
-                            _InfoPill(
-                              icon: Icons.compress_rounded,
-                              label: '${link.rawJsonBytes}B → '
-                                  '${link.compressedBytes}B '
-                                  '(${link.urlString.length} chars)',
-                              color: theme.colorScheme.primary,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 14),
                         FilledButton.icon(
-                          onPressed: () => cubit.shareInviteLink(bill),
-                          icon: const Icon(Icons.share_rounded),
+                          onPressed: () {
+                            unawaited(HapticFeedback.lightImpact());
+                            unawaited(cubit.shareInviteLink(bill));
+                          },
+                          icon: const Icon(Icons.ios_share_rounded, size: 20),
                           label: const Text('Compartir enlace (WhatsApp)'),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         OutlinedButton.icon(
                           onPressed: () async {
+                            unawaited(HapticFeedback.selectionClick());
                             await Clipboard.setData(
                               ClipboardData(text: link.urlString),
                             );
@@ -221,12 +255,32 @@ class _InviteTableQrSheetBody extends StatelessWidget {
                                 ),
                               );
                           },
-                          icon: const Icon(Icons.copy_rounded),
+                          icon: const Icon(Icons.copy_rounded, size: 18),
                           label: const Text('Copiar enlace completo'),
                         ),
                       ],
                     ),
                 },
+                if (p2pHostCubit != null) ...[
+                  const SizedBox(height: 16),
+                  BlocBuilder<P2pHostCubit, P2pHostState>(
+                    bloc: p2pHostCubit,
+                    builder: (context, hostState) {
+                      return _EmbeddedP2pStatusCard(
+                        hostState: hostState,
+                        onReconnect: () {
+                          HapticFeedback.lightImpact();
+                          p2pHostCubit!.handleAppResumed(bill);
+                        },
+                        onStop: () {
+                          HapticFeedback.mediumImpact();
+                          p2pHostCubit!.stopSession();
+                          Navigator.of(context).pop();
+                        },
+                      );
+                    },
+                  ),
+                ],
               ],
             ),
           ),
@@ -257,41 +311,148 @@ class _InviteTableQrSheetBody extends StatelessWidget {
   }
 }
 
-class _InfoPill extends StatelessWidget {
-  const _InfoPill({
-    required this.icon,
-    required this.label,
-    required this.color,
+class _EmbeddedP2pStatusCard extends StatelessWidget {
+  const _EmbeddedP2pStatusCard({
+    required this.hostState,
+    required this.onReconnect,
+    required this.onStop,
   });
 
-  final IconData icon;
-  final String label;
-  final Color color;
+  final P2pHostState hostState;
+  final VoidCallback onReconnect;
+  final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: color.withAlpha(24),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: color,
-            ),
+    final colors = context.amitasColors;
+
+    return switch (hostState) {
+      P2pHostInactive() => const SizedBox.shrink(),
+      P2pHostStarting() => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: colors.inset,
+            borderRadius: BorderRadius.circular(18),
           ),
-        ],
-      ),
-    );
+          child: Row(
+            children: [
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: colors.vermut,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Abriendo mesa colaborativa en directo...',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: colors.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      P2pHostError(:final failure) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.errorContainer,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.wifi_off_rounded,
+                size: 18,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  failure.message,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Cerrar mesa',
+                onPressed: onStop,
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+            ],
+          ),
+        ),
+      P2pHostActive(:final snapshot) => Container(
+          padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+          decoration: BoxDecoration(
+            color: colors.inset,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: colors.success,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      snapshot.isReconnecting
+                          ? 'Reconectando invitados...'
+                          : 'Mesa en directo · '
+                              '${snapshot.connectedGuestCount} '
+                              '${snapshot.connectedGuestCount == 1
+                                  ? 'invitado'
+                                  : 'invitados'}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: colors.ink,
+                      ),
+                    ),
+                    Text(
+                      'Conexión directa cifrada sin servidor',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: colors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Reconectar invitados',
+                onPressed: onReconnect,
+                icon: Icon(Icons.refresh_rounded, size: 20, color: colors.ink),
+              ),
+              IconButton(
+                tooltip: 'Cerrar mesa colaborativa',
+                onPressed: onStop,
+                icon: Icon(
+                  Icons.power_settings_new_rounded,
+                  size: 20,
+                  color: colors.vermut,
+                ),
+              ),
+            ],
+          ),
+        ),
+    };
   }
 }
 

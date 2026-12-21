@@ -157,5 +157,11 @@ void main() {
     expect(hostRepo.startedWithLink, isNotNull);
     expect(decoded.roomId, hostRepo.startedWithLink!.roomId);
     expect(decoded.secretKey, hostRepo.startedWithLink!.secretKey);
+
+    // Embedded P2P management lives cleanly inside the QR modal, and the old
+    // green banner ("Ver QR" / "relays") is completely gone from BillTablePage.
+    expect(find.textContaining('Mesa en directo'), findsOneWidget);
+    expect(find.text('Ver QR'), findsNothing);
+    expect(find.textContaining('relays'), findsNothing);
   });
 }

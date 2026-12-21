@@ -1,5 +1,6 @@
 import 'package:amitas/core/di/service_locator.dart';
 import 'package:amitas/core/result/result.dart';
+import 'package:amitas/core/theme/app_theme.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_split_summary.dart';
 import 'package:amitas/features/history/presentation/cubit/history_cubit.dart';
@@ -8,10 +9,12 @@ import 'package:amitas/features/summary_export/presentation/cubit/summary_export
 import 'package:amitas/features/summary_export/presentation/widgets/bill_summary_card.dart';
 import 'package:amitas/features/summary_export/presentation/widgets/png_capture_helper.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-/// Displays the visual summary card and provides 1-tap PNG export (WhatsApp),
-/// formatted text sharing, and offline SQLite saving.
+/// Displays the boutique receipt summary card with a subtle print-reveal
+/// entrance and provides 1-tap PNG export, WhatsApp text sharing, and offline
+/// SQLite saving.
 class SummaryExportPage extends StatefulWidget {
   /// Creates a [SummaryExportPage].
   const SummaryExportPage({
@@ -30,11 +33,37 @@ class SummaryExportPage extends StatefulWidget {
   State<SummaryExportPage> createState() => _SummaryExportPageState();
 }
 
-class _SummaryExportPageState extends State<SummaryExportPage> {
+class _SummaryExportPageState extends State<SummaryExportPage>
+    with SingleTickerProviderStateMixin {
   final GlobalKey _cardBoundaryKey = GlobalKey();
+  late final AnimationController _revealController;
+  late final Animation<Offset> _slideAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _revealController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    )..forward();
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, -0.06),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(parent: _revealController, curve: Curves.easeOutCubic),
+    );
+  }
+
+  @override
+  void dispose() {
+    _revealController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.amitasColors;
+
     return BlocProvider<SummaryExportCubit>(
       create: (_) => sl<SummaryExportCubit>(),
       child: BlocConsumer<SummaryExportCubit, SummaryExportState>(
@@ -44,7 +73,6 @@ class _SummaryExportPageState extends State<SummaryExportPage> {
               ScaffoldMessenger.of(context)
                 ..hideCurrentSnackBar()
                 ..showSnackBar(SnackBar(content: Text(message)));
-              // Refresh local history list if HistoryCubit is present above.
               context.read<HistoryCubit?>()?.loadHistory();
             case SummaryExportError(:final failure):
               ScaffoldMessenger.of(context)
@@ -69,25 +97,45 @@ class _SummaryExportPageState extends State<SummaryExportPage> {
               actions: [
                 IconButton(
                   tooltip: 'Guardar en historial local',
-                  onPressed:
-                      isBusy ? null : () => cubit.saveToHistory(widget.bill),
-                  icon: const Icon(Icons.bookmark_add_outlined),
+                  style: IconButton.styleFrom(
+                    backgroundColor: colors.inset,
+                    foregroundColor: colors.ink,
+                    minimumSize: const Size(38, 38),
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: isBusy
+                      ? null
+                      : () {
+                          HapticFeedback.lightImpact();
+                          cubit.saveToHistory(widget.bill);
+                        },
+                  icon: const Icon(Icons.bookmark_add_outlined, size: 20),
                 ),
+                const SizedBox(width: 12),
               ],
             ),
             body: SafeArea(
               child: Column(
                 children: [
                   if (state is SummaryExportBusy)
-                    const LinearProgressIndicator(minHeight: 3),
+                    LinearProgressIndicator(
+                      minHeight: 3,
+                      color: colors.vermut,
+                    ),
                   Expanded(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(20),
-                      child: RepaintBoundary(
-                        key: _cardBoundaryKey,
-                        child: BillSummaryCard(
-                          bill: widget.bill,
-                          summary: widget.summary,
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                      child: FadeTransition(
+                        opacity: _revealController,
+                        child: SlideTransition(
+                          position: _slideAnimation,
+                          child: RepaintBoundary(
+                            key: _cardBoundaryKey,
+                            child: BillSummaryCard(
+                              bill: widget.bill,
+                              summary: widget.summary,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -97,57 +145,74 @@ class _SummaryExportPageState extends State<SummaryExportPage> {
             ),
             bottomNavigationBar: SafeArea(
               top: false,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surface,
-                  border: Border(
-                    top: BorderSide(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .outlineVariant
-                          .withAlpha(130),
-                    ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: colors.card,
+                    borderRadius: BorderRadius.circular(26),
+                    border: Border.all(color: colors.hairline),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withAlpha(24),
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
                   ),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    FilledButton.icon(
-                      onPressed:
-                          isBusy ? null : () => _exportPng(context, cubit),
-                      icon: const Icon(Icons.image_outlined),
-                      label: const Text('Compartir tarjeta PNG'),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: isBusy
-                                ? null
-                                : () => cubit.shareAsText(
-                                      bill: widget.bill,
-                                      summary: widget.summary,
-                                    ),
-                            icon: const Icon(Icons.chat_bubble_outline),
-                            label: const Text('Texto WhatsApp'),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: isBusy
+                            ? null
+                            : () {
+                                HapticFeedback.mediumImpact();
+                                _exportPng(context, cubit);
+                              },
+                        icon: const Icon(Icons.image_outlined, size: 20),
+                        label: const Text('Compartir tarjeta PNG'),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: isBusy
+                                  ? null
+                                  : () {
+                                      HapticFeedback.lightImpact();
+                                      cubit.shareAsText(
+                                        bill: widget.bill,
+                                        summary: widget.summary,
+                                      );
+                                    },
+                              icon: const Icon(
+                                Icons.chat_bubble_outline_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Texto WhatsApp'),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: isBusy
-                                ? null
-                                : () => cubit.saveToHistory(widget.bill),
-                            icon: const Icon(Icons.save_outlined),
-                            label: const Text('Guardar'),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: isBusy
+                                  ? null
+                                  : () {
+                                      HapticFeedback.lightImpact();
+                                      cubit.saveToHistory(widget.bill);
+                                    },
+                              icon: const Icon(Icons.save_outlined, size: 18),
+                              label: const Text('Guardar'),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
