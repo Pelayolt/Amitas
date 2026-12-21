@@ -10,6 +10,7 @@ class LiveSessionBanner extends StatelessWidget {
     required this.state,
     required this.onShowQr,
     required this.onStopSession,
+    this.onReconnect,
     super.key,
   });
 
@@ -18,6 +19,9 @@ class LiveSessionBanner extends StatelessWidget {
 
   /// Opens the QR / link sheet.
   final VoidCallback onShowQr;
+
+  /// Triggers manual Nostr + ICE renegotiation beacon.
+  final VoidCallback? onReconnect;
 
   /// Stops the collaborative host session.
   final VoidCallback onStopSession;
@@ -106,6 +110,17 @@ class LiveSessionBanner extends StatelessWidget {
                   ),
                 ),
               ),
+              if (onReconnect != null)
+                IconButton(
+                  tooltip: 'Reconectar invitados',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onReconnect,
+                  icon: const Icon(
+                    Icons.refresh_rounded,
+                    size: 18,
+                    color: AppTheme.balancedGreen,
+                  ),
+                ),
               TextButton(
                 onPressed: onShowQr,
                 style: TextButton.styleFrom(

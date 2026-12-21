@@ -1,21 +1,26 @@
 /**
  * Native WebRTC RTCDataChannel guest client for A Mitas Mode 2 P2P tables.
  *
- * Implements all critical resilience requirements:
- * 1. 4-second silent fallback on strict 4G/CGNAT -> switches cleanly to local
- *    mode with zero blocking errors.
- * 2. Disconnects from Nostr relays the instant RTCDataChannel opens.
- * 3. Optimistic UI + durable `pendingActions` queue (idempotent SET_CLAIM only).
- * 4. Automatic ICE restart when Host broadcasts `HOST_RESUMED` after returning
- *    from WhatsApp (`AppLifecycleState.resumed`).
- * 5. Profile recovery (`CLAIM_PROFILE`) when opening in Safari/Chrome without
- *    localStorage while disconnected profiles exist on the Host.
+ * Resilience features:
+ * 1. 4-second silent fallback on initial CGNAT/offline open -> local mode.
+ * 2. Reconnectable from `local_fallback` at any time (with automatic sync of
+ *    dishes already marked in local mode via idempotent `SET_CLAIM` actions!).
+ * 3. Application-level `PING`/`PONG` heartbeat (4 s interval, 10 s dead
+ *    threshold) to detect Host backgrounding quickly instead of waiting on
+ *    zombie SCTP timers.
+ * 4. Active periodic ICE-restart `OFFER` retries while `reconnecting` (plus
+ *    instant retry on `HOST_RESUMED`, tab focus, or network restore).
+ * 5. Buffers early remote ICE candidates before `setRemoteDescription`.
+ * 6. Disconnects from Nostr relays the instant `RTCDataChannel` opens.
  */
 
 import { NostrSignalingClient } from './nostr.js';
 import { generateClientId } from './storage.js';
 
 export const FALLBACK_TIMEOUT_MS = 4000;
+export const MANUAL_RETRY_TIMEOUT_MS = 6000;
+export const HEARTBEAT_INTERVAL_MS = 4000;
+export const HEARTBEAT_ZOMBIE_MS = 10000;
 
 export const RTC_CONFIG = {
   iceServers: [
@@ -34,11 +39,18 @@ export class GuestP2pClient {
     onActionRejected = () => {},
     onStatusChange = () => {},
     onSessionMutated = () => {},
+    onRetryFailed = () => {},
     fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+    manualRetryTimeoutMs = MANUAL_RETRY_TIMEOUT_MS,
+    heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
+    heartbeatZombieMs = HEARTBEAT_ZOMBIE_MS,
     signalingFactory = (opts) => new NostrSignalingClient(opts),
     peerConnectionFactory = (config) => new RTCPeerConnection(config),
     setTimeoutFn = (fn, ms) => setTimeout(fn, ms),
     clearTimeoutFn = (id) => clearTimeout(id),
+    setIntervalFn = (fn, ms) => setInterval(fn, ms),
+    clearIntervalFn = (id) => clearInterval(id),
+    nowFn = () => Date.now(),
   }) {
     this.roomId = roomId;
     this.secretKey = secretKey;
@@ -48,11 +60,18 @@ export class GuestP2pClient {
     this.onActionRejected = onActionRejected;
     this.onStatusChange = onStatusChange;
     this.onSessionMutated = onSessionMutated;
+    this.onRetryFailed = onRetryFailed;
     this.fallbackTimeoutMs = fallbackTimeoutMs;
+    this.manualRetryTimeoutMs = manualRetryTimeoutMs;
+    this.heartbeatIntervalMs = heartbeatIntervalMs;
+    this.heartbeatZombieMs = heartbeatZombieMs;
     this.signalingFactory = signalingFactory;
     this.peerConnectionFactory = peerConnectionFactory;
     this.setTimeoutFn = setTimeoutFn;
     this.clearTimeoutFn = clearTimeoutFn;
+    this.setIntervalFn = setIntervalFn;
+    this.clearIntervalFn = clearIntervalFn;
+    this.nowFn = nowFn;
 
     this.status = 'idle'; // 'connecting' | 'live' | 'reconnecting' | 'local_fallback'
     this.hasConnectedOnce = false;
@@ -61,37 +80,49 @@ export class GuestP2pClient {
     this.dc = null;
     this.signaling = null;
     this.fallbackTimer = null;
+    this.reconnectRetryTimer = null;
+    this.heartbeatTimer = null;
+    this.reconnectAttempt = 0;
+    this.lastActivityAt = 0;
     this.lastResumeEpoch = 0;
+    this.remoteDescriptionSet = false;
+    this.pendingIceCandidates = [];
+    this.isManualRetry = false;
     this.disposed = false;
   }
 
   /**
-   * Starts ephemeral Nostr signaling + WebRTC handshake with a 4-second silent
-   * fallback timer if strict CGNAT blocks direct P2P tunneling.
+   * Starts ephemeral Nostr signaling + WebRTC handshake with a silent fallback
+   * timer if strict CGNAT blocks direct P2P tunneling.
    */
-  async start() {
+  async start({ timeoutMs = this.fallbackTimeoutMs, manual = false } = {}) {
     if (this.disposed) return;
     if (!this.secretKey) {
       this._setStatus('local_fallback');
       return;
     }
 
-    this._setStatus(this.hasConnectedOnce ? 'reconnecting' : 'connecting');
+    this.isManualRetry = manual;
+    this._clearReconnectTimer();
+    this._stopHeartbeat();
+    this._setStatus(this.hasConnectedOnce && !manual ? 'reconnecting' : 'connecting');
 
     this._clearFallbackTimer();
-    if (!this.hasConnectedOnce) {
+    if (!this.hasConnectedOnce || manual) {
       this.fallbackTimer = this.setTimeoutFn(() => {
         if (this.status === 'connecting') {
-          // Silent 4-second fallback: disconnect relays & stay 100 % interactive
-          // in local stateless mode with WhatsApp export.
           this._cleanupTransport();
           this.signaling?.disconnect();
           this._setStatus('local_fallback');
+          if (manual) {
+            this.onRetryFailed();
+          }
         }
-      }, this.fallbackTimeoutMs);
+      }, timeoutMs);
     }
 
     try {
+      this.signaling?.disconnect();
       this.signaling = this.signalingFactory({
         onSignal: (signal) => this._handleSignal(signal),
       });
@@ -101,10 +132,77 @@ export class GuestP2pClient {
       });
       await this._initiateOffer();
     } catch {
-      if (!this.hasConnectedOnce) {
+      if (!this.hasConnectedOnce || manual) {
         this._clearFallbackTimer();
         this._setStatus('local_fallback');
+        if (manual) this.onRetryFailed();
       }
+    }
+  }
+
+  /**
+   * Reconnects from `local_fallback` (Modo local) or forces an immediate
+   * reconnect attempt while in `reconnecting`.
+   *
+   * Optionally converts any dishes marked offline in `localSelections` into
+   * declarative `SET_CLAIM` entries in `pendingActions` so they sync cleanly
+   * upon `JOIN`.
+   */
+  async retryConnection({ localSelections = null, billItems = null } = {}) {
+    if (this.disposed || !this.secretKey) return;
+
+    if (localSelections && typeof localSelections === 'object') {
+      this._queueLocalSelectionsForSync(localSelections, billItems || []);
+    }
+
+    if (this.status === 'reconnecting') {
+      this.reconnectAttempt = 0;
+      this._clearReconnectTimer();
+      try {
+        if (!this.signaling) {
+          this.signaling = this.signalingFactory({
+            onSignal: (signal) => this._handleSignal(signal),
+          });
+        }
+        await this.signaling.connect({
+          roomId: this.roomId,
+          secretKey: this.secretKey,
+        });
+        await this._initiateOffer();
+        this._scheduleNextReconnectAttempt();
+      } catch {
+        this._scheduleNextReconnectAttempt();
+      }
+      return;
+    }
+
+    await this.start({ timeoutMs: this.manualRetryTimeoutMs, manual: true });
+  }
+
+  /**
+   * Lets a guest manually drop out of `reconnecting` into `local_fallback`
+   * while remaining able to reconnect later at any moment.
+   */
+  enterLocalMode() {
+    this._clearFallbackTimer();
+    this._clearReconnectTimer();
+    this._stopHeartbeat();
+    this._cleanupTransport();
+    this.signaling?.disconnect();
+    this.hasConnectedOnce = false;
+    this._setStatus('local_fallback');
+  }
+
+  /**
+   * Called when the browser tab becomes visible or regains network access.
+   */
+  onEnvironmentWake() {
+    if (this.disposed) return;
+    if (this.status === 'reconnecting') {
+      this.retryConnection();
+    } else if (this.status === 'live' && this.isChannelOpen()) {
+      // Immediately probe Host so stale suspended channels are detected fast.
+      this._sendRaw({ type: 'PING', ts: this.nowFn() });
     }
   }
 
@@ -122,7 +220,6 @@ export class GuestP2pClient {
       shares: Math.max(0, Math.trunc(shares)),
     };
 
-    // Keep latest desired action in pendingActions until Host ACKs it.
     this.session.pendingActions = [
       ...(this.session.pendingActions || []),
       action,
@@ -160,14 +257,6 @@ export class GuestP2pClient {
     });
   }
 
-  /**
-   * Manually retries WebRTC connection from silent local fallback mode.
-   */
-  async retryConnection() {
-    this.hasConnectedOnce = false;
-    await this.start();
-  }
-
   isChannelOpen() {
     return Boolean(this.dc && this.dc.readyState === 'open');
   }
@@ -175,13 +264,53 @@ export class GuestP2pClient {
   dispose() {
     this.disposed = true;
     this._clearFallbackTimer();
+    this._clearReconnectTimer();
+    this._stopHeartbeat();
     this._cleanupTransport();
     this.signaling?.disconnect();
+  }
+
+  _queueLocalSelectionsForSync(localSelections, billItems) {
+    const itemById = new Map(billItems.map((i) => [i.id, i]));
+    const existingPendingByItem = new Set(
+      (this.session.pendingActions || []).map((a) => a.itemId),
+    );
+    const additions = [];
+
+    for (const [itemId, sel] of Object.entries(localSelections)) {
+      if (!sel || existingPendingByItem.has(itemId)) continue;
+      const item = itemById.get(itemId);
+      const isPerUnit = item && item.mode === 'perUnit' && item.qty > 1;
+      const shares =
+        sel.mode === 'units'
+          ? Math.max(1, Math.trunc(sel.units || 1))
+          : isPerUnit
+            ? 1
+            : Math.max(1, Math.trunc(sel.numerator || 1));
+
+      additions.push({
+        type: 'SET_CLAIM',
+        actionId: generateClientId(),
+        itemId,
+        selected: true,
+        shares,
+      });
+    }
+
+    if (additions.length > 0) {
+      this.session.pendingActions = [
+        ...(this.session.pendingActions || []),
+        ...additions,
+      ];
+      this.onSessionMutated(this.session);
+    }
   }
 
   async _initiateOffer() {
     this._cleanupTransport();
     this.peerId = `g_${generateClientId().slice(0, 12)}`;
+    this.remoteDescriptionSet = false;
+    this.pendingIceCandidates = [];
 
     const pc = this.peerConnectionFactory(RTC_CONFIG);
     this.pc = pc;
@@ -191,10 +320,15 @@ export class GuestP2pClient {
 
     dc.onopen = () => {
       this._clearFallbackTimer();
+      this._clearReconnectTimer();
       this.hasConnectedOnce = true;
+      this.reconnectAttempt = 0;
+      this.lastActivityAt = this.nowFn();
+
       // Disconnect from Nostr relays once direct P2P DataChannel is open!
       this.signaling?.disconnect();
       this._setStatus('live');
+      this._startHeartbeat();
 
       // Send JOIN with private clientId + any queued pendingActions.
       this._sendRaw({
@@ -207,6 +341,7 @@ export class GuestP2pClient {
     };
 
     dc.onmessage = (event) => {
+      this.lastActivityAt = this.nowFn();
       this._handleDataChannelMessage(event.data);
     };
 
@@ -253,25 +388,80 @@ export class GuestP2pClient {
     });
   }
 
+  _startHeartbeat() {
+    this._stopHeartbeat();
+    this.lastActivityAt = this.nowFn();
+    this.heartbeatTimer = this.setIntervalFn(() => {
+      if (!this.isChannelOpen()) return;
+      const elapsed = this.nowFn() - this.lastActivityAt;
+      if (elapsed > this.heartbeatZombieMs) {
+        // Host froze in background without sending clean SCTP close -> switch
+        // promptly to active reconnect mode!
+        this._enterHostReconnectMode();
+        return;
+      }
+      this._sendRaw({ type: 'PING', ts: this.nowFn() });
+    }, this.heartbeatIntervalMs);
+  }
+
+  _stopHeartbeat() {
+    if (this.heartbeatTimer !== null) {
+      this.clearIntervalFn(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
   async _enterHostReconnectMode() {
-    if (this.status === 'reconnecting') return;
+    if (this.status === 'reconnecting' || this.disposed) return;
+    this._stopHeartbeat();
+    this._clearFallbackTimer();
     this._setStatus('reconnecting');
     this._cleanupTransport();
+    this.reconnectAttempt = 0;
 
-    // Quietly reconnect to Nostr relays to catch Host's `HOST_RESUMED` signal
-    // when the Host returns from WhatsApp (`AppLifecycleState.resumed`).
+    // Reconnect Nostr relays AND actively initiate a fresh OFFER (rather than
+    // only waiting passively for HOST_RESUMED which may have already fired!).
     try {
-      if (!this.signaling) {
-        this.signaling = this.signalingFactory({
-          onSignal: (signal) => this._handleSignal(signal),
-        });
-      }
+      this.signaling?.disconnect();
+      this.signaling = this.signalingFactory({
+        onSignal: (signal) => this._handleSignal(signal),
+      });
       await this.signaling.connect({
         roomId: this.roomId,
         secretKey: this.secretKey,
       });
+      if (this.status === 'reconnecting' && !this.disposed) {
+        await this._initiateOffer();
+        this._scheduleNextReconnectAttempt();
+      }
     } catch {
-      // Remain in optimistic reconnecting mode cleanly.
+      this._scheduleNextReconnectAttempt();
+    }
+  }
+
+  _scheduleNextReconnectAttempt() {
+    this._clearReconnectTimer();
+    if (this.status !== 'reconnecting' || this.disposed) return;
+
+    const delays = [4000, 6000, 8000, 10000];
+    const delayMs = delays[Math.min(this.reconnectAttempt, delays.length - 1)];
+    this.reconnectAttempt += 1;
+
+    this.reconnectRetryTimer = this.setTimeoutFn(async () => {
+      if (this.status !== 'reconnecting' || this.disposed) return;
+      try {
+        await this._initiateOffer();
+      } catch {
+        // Keep retrying smoothly.
+      }
+      this._scheduleNextReconnectAttempt();
+    }, delayMs);
+  }
+
+  _clearReconnectTimer() {
+    if (this.reconnectRetryTimer !== null) {
+      this.clearTimeoutFn(this.reconnectRetryTimer);
+      this.reconnectRetryTimer = null;
     }
   }
 
@@ -284,6 +474,15 @@ export class GuestP2pClient {
           type: signal.sdpType || 'answer',
           sdp: signal.sdp,
         });
+        this.remoteDescriptionSet = true;
+        for (const cand of this.pendingIceCandidates) {
+          try {
+            await this.pc.addIceCandidate(cand);
+          } catch {
+            // Ignore invalid early candidate.
+          }
+        }
+        this.pendingIceCandidates = [];
       } catch {
         // Ignore stale answer.
       }
@@ -291,10 +490,13 @@ export class GuestP2pClient {
     }
 
     if (signal.s === 'ICE' && signal.to === this.peerId && this.pc) {
+      if (!signal.candidate) return;
+      if (!this.remoteDescriptionSet) {
+        this.pendingIceCandidates.push(signal.candidate);
+        return;
+      }
       try {
-        if (signal.candidate) {
-          await this.pc.addIceCandidate(signal.candidate);
-        }
+        await this.pc.addIceCandidate(signal.candidate);
       } catch {
         // Ignore stale ICE candidates.
       }
@@ -305,8 +507,10 @@ export class GuestP2pClient {
       const epoch = Number(signal.epoch || 0);
       if (epoch > this.lastResumeEpoch) {
         this.lastResumeEpoch = epoch;
-        if (!this.isChannelOpen()) {
+        if (!this.isChannelOpen() && this.status === 'reconnecting') {
+          this.reconnectAttempt = 0;
           await this._initiateOffer();
+          this._scheduleNextReconnectAttempt();
         }
       }
     }
@@ -318,8 +522,15 @@ export class GuestP2pClient {
       const msg = JSON.parse(rawData);
       if (!msg || typeof msg !== 'object') return;
 
+      if (msg.type === 'PING') {
+        this._sendRaw({ type: 'PONG', ts: msg.ts });
+        return;
+      }
+      if (msg.type === 'PONG') {
+        return;
+      }
+
       if (msg.type === 'STATE_SYNC') {
-        // Drop acknowledged actionIds from local pendingActions queue.
         if (Array.isArray(msg.ackedActionIds) && msg.ackedActionIds.length > 0) {
           const ackSet = new Set(msg.ackedActionIds);
           this.session.pendingActions = (this.session.pendingActions || []).filter(
@@ -349,11 +560,13 @@ export class GuestP2pClient {
     try {
       this.dc.send(JSON.stringify(payload));
     } catch {
-      // Handled on channel close.
+      // Handled on channel close / heartbeat.
     }
   }
 
   _cleanupTransport() {
+    this.remoteDescriptionSet = false;
+    this.pendingIceCandidates = [];
     if (this.dc) {
       try {
         this.dc.onopen = null;

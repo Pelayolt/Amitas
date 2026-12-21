@@ -188,6 +188,8 @@ test('GuestP2pClient disconnects relays on open, queues pendingActions, and reco
     peerConnectionFactory: rtc.factory,
     setTimeoutFn: () => 1,
     clearTimeoutFn: () => {},
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
   });
 
   await client.start();
@@ -201,9 +203,12 @@ test('GuestP2pClient disconnects relays on open, queues pendingActions, and reco
   assert.equal(firstPc.sentMessages[0].clientId, 'client-uuid-brais');
 
   // 2. Host switches to WhatsApp -> channel closes -> status 'reconnecting'
+  //    and proactively sends a fresh OFFER over reconnected Nostr relays!
   firstPc.dc.triggerClose();
+  await Promise.resolve();
+  await Promise.resolve();
   assert.equal(client.status, 'reconnecting');
-  assert.equal(sig.connected, true); // Quietly listening for HOST_RESUMED
+  assert.equal(sig.connected, true);
 
   // 3. Optimistic UI: guest taps dish while waiting -> queued in pendingActions
   const queued = client.sendDeclarativeClaim({
@@ -215,18 +220,19 @@ test('GuestP2pClient disconnects relays on open, queues pendingActions, and reco
   assert.equal(session.pendingActions.length, 1);
 
   // 4. Host resumes from WhatsApp & broadcasts encrypted HOST_RESUMED
+  const countBeforeResume = rtc.instances.length;
   await sig.onSignal({ s: 'HOST_RESUMED', epoch: 1 });
-  assert.equal(rtc.instances.length, 2);
-  const secondPc = rtc.instances[1];
-  secondPc.dc.triggerOpen();
+  assert.equal(rtc.instances.length, countBeforeResume + 1);
+  const latestPc = rtc.instances.at(-1);
+  latestPc.dc.triggerOpen();
 
   // 5. Re-JOIN carries pendingActions & drains them upon STATE_SYNC ACK
-  const rejoinMsg = secondPc.sentMessages[0];
+  const rejoinMsg = latestPc.sentMessages[0];
   assert.equal(rejoinMsg.type, 'JOIN');
   assert.equal(rejoinMsg.pendingActions.length, 1);
   assert.equal(rejoinMsg.pendingActions[0].actionId, queued.actionId);
 
-  secondPc.dc.triggerMessage({
+  latestPc.dc.triggerMessage({
     type: 'STATE_SYNC',
     seq: 5,
     yourPublicId: 'p_2',
@@ -237,14 +243,134 @@ test('GuestP2pClient disconnects relays on open, queues pendingActions, and reco
   assert.equal(syncs.length, 1);
 
   // 6. LOCK_BILL & CLAIM_PROFILE
-  secondPc.dc.triggerMessage({ type: 'LOCK_BILL', locked: true });
+  latestPc.dc.triggerMessage({ type: 'LOCK_BILL', locked: true });
   assert.equal(lockReceived, true);
 
   client.sendClaimProfile('p_2');
-  const claimProfileMsg = secondPc.sentMessages.at(-1);
+  const claimProfileMsg = latestPc.sentMessages.at(-1);
   assert.equal(claimProfileMsg.type, 'CLAIM_PROFILE');
   assert.equal(claimProfileMsg.targetPublicId, 'p_2');
 
   assert.deepEqual(statuses, ['connecting', 'live', 'reconnecting', 'live']);
+  client.dispose();
+});
+
+test('GuestP2pClient reconnects from local_fallback and syncs offline local selections', async () => {
+  const sig = createFakeSignalingHarness();
+  const rtc = createFakePeerConnectionHarness();
+  let scheduledFallback = null;
+
+  const session = {
+    clientId: 'client-local-1',
+    name: 'Carmen',
+    colorIndex: 3,
+    pendingActions: [],
+  };
+
+  const client = new GuestP2pClient({
+    roomId: 'room_local_retry',
+    secretKey: 'secret_retry',
+    session,
+    signalingFactory: (opts) => sig.factory(opts),
+    peerConnectionFactory: rtc.factory,
+    setTimeoutFn: (fn) => {
+      scheduledFallback = fn;
+      return 1;
+    },
+    clearTimeoutFn: () => {},
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  // Initial connect times out -> silent local_fallback
+  await client.start();
+  scheduledFallback();
+  assert.equal(client.status, 'local_fallback');
+
+  // Guest marks 2 dishes while in Modo local, then taps "Conectar"
+  await client.retryConnection({
+    localSelections: {
+      i_1: { mode: 'fraction', numerator: 1, denominator: 2 },
+      i_2: { mode: 'units', units: 2 },
+    },
+    billItems: [
+      { id: 'i_1', mode: 'shared', qty: 1 },
+      { id: 'i_2', mode: 'perUnit', qty: 4 },
+    ],
+  });
+
+  assert.equal(client.status, 'connecting');
+  assert.equal(session.pendingActions.length, 2);
+
+  // Host answers & WebRTC channel opens -> JOIN carries both local selections!
+  const retryPc = rtc.instances.at(-1);
+  retryPc.dc.triggerOpen();
+
+  assert.equal(client.status, 'live');
+  const join = retryPc.sentMessages[0];
+  assert.equal(join.type, 'JOIN');
+  assert.equal(join.pendingActions.length, 2);
+  assert.equal(join.pendingActions[0].itemId, 'i_1');
+  assert.equal(join.pendingActions[0].shares, 1);
+  assert.equal(join.pendingActions[1].itemId, 'i_2');
+  assert.equal(join.pendingActions[1].shares, 2);
+
+  client.dispose();
+});
+
+test('GuestP2pClient detects zombie suspended Host via heartbeat and proactively reconnects', async () => {
+  const sig = createFakeSignalingHarness();
+  const rtc = createFakePeerConnectionHarness();
+  let fakeNow = 1000;
+  let heartbeatCb = null;
+
+  const client = new GuestP2pClient({
+    roomId: 'room_zombie',
+    secretKey: 'secret_zombie',
+    session: {
+      clientId: 'client-z',
+      name: 'Diego',
+      colorIndex: 1,
+      pendingActions: [],
+    },
+    signalingFactory: (opts) => sig.factory(opts),
+    peerConnectionFactory: rtc.factory,
+    setTimeoutFn: () => 1,
+    clearTimeoutFn: () => {},
+    setIntervalFn: (fn) => {
+      heartbeatCb = fn;
+      return 1;
+    },
+    clearIntervalFn: () => {},
+    nowFn: () => fakeNow,
+  });
+
+  await client.start();
+  const pc1 = rtc.instances[0];
+  pc1.dc.triggerOpen();
+  assert.equal(client.status, 'live');
+
+  // Tick at +4s sends PING while healthy
+  fakeNow = 5000;
+  heartbeatCb();
+  assert.equal(pc1.sentMessages.at(-1).type, 'PING');
+
+  // Host freezes in another app -> no PONG for 12s -> zombie detected!
+  fakeNow = 13000;
+  heartbeatCb();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.equal(client.status, 'reconnecting');
+  assert.equal(sig.connected, true);
+  // Proactively created a fresh OFFER without waiting passively for HOST_RESUMED
+  assert.equal(rtc.instances.length, 2);
+  assert.equal(sig.published.at(-1).s, 'OFFER');
+
+  // Guest can also switch to local mode manually and reconnect back later
+  client.enterLocalMode();
+  assert.equal(client.status, 'local_fallback');
+  assert.equal(sig.connected, false);
+
   client.dispose();
 });

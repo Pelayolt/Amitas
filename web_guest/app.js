@@ -106,14 +106,20 @@ function isCollaborativeMode() {
 
 function updateStatusPill() {
   statusPillEl.className = 'status-pill';
+  statusPillEl.title = '';
   if (state.p2pStatus === 'live') {
     statusPillEl.textContent = 'En directo · P2P';
   } else if (state.p2pStatus === 'reconnecting') {
-    statusPillEl.classList.add('is-local');
-    statusPillEl.textContent = 'Esperando al anfitrión...';
+    statusPillEl.classList.add('is-local', 'is-clickable');
+    statusPillEl.textContent = 'Esperando al anfitrión ↻';
+    statusPillEl.title = 'Toca para reintentar conexión ahora';
   } else if (state.p2pStatus === 'connecting') {
     statusPillEl.classList.add('is-connecting');
     statusPillEl.textContent = 'Conectando mesa...';
+  } else if (state.secretKey) {
+    statusPillEl.classList.add('is-local', 'is-clickable');
+    statusPillEl.textContent = 'Modo local · Conectar ↻';
+    statusPillEl.title = 'Toca para reconectar con la mesa en directo';
   } else {
     statusPillEl.classList.add('is-local');
     statusPillEl.textContent = 'Modo local';
@@ -379,11 +385,23 @@ function renderView() {
     }
   }
 
+  if (state.p2pStatus === 'reconnecting') {
+    banners.push(`
+      <div class="banner-bar is-pending">
+        <span>Esperando al anfitrión… Tus toques se guardan en cola.</span>
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          <button type="button" class="chip-btn active" data-action="retry-p2p">Reconectar</button>
+          <button type="button" class="chip-btn" data-action="enter-local">Modo local</button>
+        </div>
+      </div>
+    `);
+  }
+
   if (state.p2pStatus === 'local_fallback' && state.secretKey) {
     banners.push(`
       <div class="banner-bar is-pending">
-        <span>Modo local activo · Marca tu parte y envíala por WhatsApp</span>
-        <button type="button" class="chip-btn" data-action="retry-p2p">Reintentar</button>
+        <span>Modo local · Puedes reconectar cuando el anfitrión vuelva a la app</span>
+        <button type="button" class="chip-btn active" data-action="retry-p2p">Conectar</button>
       </div>
     `);
   }
@@ -647,7 +665,18 @@ function bindDynamicHandlers() {
       const action = el.dataset.action;
 
       if (action === 'retry-p2p') {
-        state.p2pClient?.retryConnection();
+        state.p2pClient?.retryConnection({
+          localSelections: isCollaborativeMode() ? null : state.session.selections,
+          billItems: state.bill?.items || [],
+        });
+        return;
+      }
+
+      if (action === 'enter-local') {
+        state.liveSyncBill = null;
+        state.optimisticOverrides = {};
+        state.p2pClient?.enterLocalMode();
+        renderView();
         return;
       }
 
@@ -783,6 +812,29 @@ function getCurrentWhatsAppMessage() {
 }
 
 function bindFooterActions() {
+  statusPillEl.addEventListener('click', () => {
+    if (!state.secretKey || !state.p2pClient) return;
+    if (
+      state.p2pStatus === 'local_fallback' ||
+      state.p2pStatus === 'reconnecting'
+    ) {
+      state.p2pClient.retryConnection({
+        localSelections: isCollaborativeMode() ? null : state.session.selections,
+        billItems: state.bill?.items || [],
+      });
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      state.p2pClient?.onEnvironmentWake();
+    }
+  });
+
+  window.addEventListener('online', () => {
+    state.p2pClient?.onEnvironmentWake();
+  });
+
   whatsappBtn.addEventListener('click', () => {
     const text = getCurrentWhatsAppMessage();
     if (!text) return;
@@ -884,6 +936,11 @@ async function bootFromHash() {
           state.optimisticOverrides = {};
           showToast(msg.message || 'Acción rechazada por el anfitrión.');
           renderView();
+        },
+        onRetryFailed: () => {
+          showToast(
+            'El anfitrión aún no responde. Comprueba que tenga A Mitas abierta e inténtalo de nuevo.',
+          );
         },
         onSessionMutated: () => persistSession(),
       });

@@ -50,6 +50,8 @@ class _BillTableHostBridge extends StatefulWidget {
 
 class _BillTableHostBridgeState extends State<_BillTableHostBridge>
     with WidgetsBindingObserver {
+  bool _wasBackgrounded = false;
+
   @override
   void initState() {
     super.initState();
@@ -69,9 +71,11 @@ class _BillTableHostBridgeState extends State<_BillTableHostBridge>
 
     final p2pCubit = context.read<P2pHostCubit>();
     if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
+        state == AppLifecycleState.hidden) {
+      _wasBackgrounded = true;
       p2pCubit.handleAppPaused(billState.bill);
-    } else if (state == AppLifecycleState.resumed) {
+    } else if (state == AppLifecycleState.resumed && _wasBackgrounded) {
+      _wasBackgrounded = false;
       p2pCubit.handleAppResumed(billState.bill);
     }
   }
@@ -209,6 +213,8 @@ class _ActiveTableScaffold extends StatelessWidget {
                 bill: bill,
                 p2pHostCubit: context.read<P2pHostCubit>(),
               ),
+              onReconnect: () =>
+                  context.read<P2pHostCubit>().handleAppResumed(bill),
               onStopSession: () => context.read<P2pHostCubit>().stopSession(),
             ),
           ),

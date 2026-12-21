@@ -12,6 +12,7 @@ final class ProtocolProcessingOutcome {
     required this.bill,
     required this.shouldBroadcastSync,
     this.assignedPublicId,
+    this.replacedPeerId,
     this.ackedActionIds = const [],
     List<ActionRejectedMessage> rejections = const [],
     this.lockBroadcast,
@@ -26,6 +27,10 @@ final class ProtocolProcessingOutcome {
 
   /// Public ID resolved for the acting peer (if any).
   final String? assignedPublicId;
+
+  /// Previous stale transport `peerId` superseded by a reconnecting guest so
+  /// the adapter can close its dead `RTCPeerConnection` immediately.
+  final String? replacedPeerId;
 
   /// Action UUIDs accepted/deduplicated during this call.
   final List<String> ackedActionIds;
@@ -190,11 +195,12 @@ final class HostProtocolEngine {
 
   ProtocolProcessingOutcome _handleJoin(String peerId, JoinMessage msg) {
     var publicId = _clientIdToPublicId[msg.clientId];
+    String? replacedPeerId;
 
     if (publicId != null && _bill.findParticipantById(publicId) != null) {
       // Known returning clientId (F5 reload or ICE restart): swap broken
       // transport channel cleanly while preserving domain participant & claims.
-      _bindTransport(peerId: peerId, publicId: publicId);
+      replacedPeerId = _bindTransport(peerId: peerId, publicId: publicId);
 
       // Update display name/color if the guest provided a non-empty update and
       // bill is not locked.
@@ -226,7 +232,7 @@ final class HostProtocolEngine {
       );
       _clientIdToPublicId[msg.clientId] = publicId;
       _publicIdToClientId[publicId] = msg.clientId;
-      _bindTransport(peerId: peerId, publicId: publicId);
+      replacedPeerId = _bindTransport(peerId: peerId, publicId: publicId);
     }
 
     // Drain queued pendingActions idempotently in arrival order.
@@ -246,6 +252,7 @@ final class HostProtocolEngine {
       bill: _bill,
       shouldBroadcastSync: true,
       assignedPublicId: publicId,
+      replacedPeerId: replacedPeerId,
       ackedActionIds: acked,
       rejections: rejections,
     );
@@ -425,16 +432,19 @@ final class HostProtocolEngine {
     };
   }
 
-  void _bindTransport({
+  String? _bindTransport({
     required String peerId,
     required String publicId,
   }) {
     final oldPeerId = _publicIdToPeerId[publicId];
+    String? replaced;
     if (oldPeerId != null && oldPeerId != peerId) {
       _peerIdToPublicId.remove(oldPeerId);
+      replaced = oldPeerId;
     }
     _publicIdToPeerId[publicId] = peerId;
     _peerIdToPublicId[peerId] = publicId;
+    return replaced;
   }
 
   void _replaceParticipant(Participant updated) {

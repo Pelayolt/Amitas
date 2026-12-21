@@ -10,8 +10,9 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 /// Ephemeral multi-relay WebSocket signaling client over public Nostr relays
 /// (NIP-01 ephemeral kind `24071`) with AES-256-GCM end-to-end encryption.
 ///
-/// Connects in parallel to 3 free public relays, deduplicates events by Nostr
-/// `id`, and disconnects cleanly when the collaborative session stops.
+/// Awaits real WebSocket `ready` handshakes per relay, buffers recent outbound
+/// signaling frames for 10 seconds so slower-opening relays receive them too,
+/// and deduplicates inbound events by Nostr `id`.
 final class NostrRelaySignalingClient {
   /// Creates a [NostrRelaySignalingClient].
   NostrRelaySignalingClient({
@@ -31,6 +32,8 @@ final class NostrRelaySignalingClient {
     'wss://relay.primal.net',
   ];
 
+  static const Duration _outboxTtl = Duration(seconds: 10);
+
   final SignalingCrypto _crypto;
   final NostrBip340Signer _signer;
   final List<String> _relayUrls;
@@ -41,35 +44,43 @@ final class NostrRelaySignalingClient {
   final StreamController<int> _connectedCountController =
       StreamController<int>.broadcast();
 
-  final Map<String, WebSocketChannel> _channels = {};
+  final Map<String, WebSocketChannel> _readyChannels = {};
+  final Map<String, WebSocketChannel> _allChannels = {};
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   final Set<String> _seenEventIds = {};
+  final List<_QueuedFrame> _recentOutbox = [];
 
+  Completer<void>? _anyRelayReadyCompleter;
   String? _roomId;
   String? _secretKey;
   String? _roomTopicHash;
   String? _privateKeyHex;
   String? _publicKeyHex;
   String? _subscriptionId;
+  int _connectGeneration = 0;
 
   /// Stream of authenticated, decrypted JSON signaling payloads from peers.
   Stream<Map<String, Object?>> get incomingSignals =>
       _incomingController.stream;
 
-  /// Stream emitting the live count of connected Nostr relays.
+  /// Stream emitting the live count of ready Nostr relays.
   Stream<int> get connectedRelayCountStream => _connectedCountController.stream;
 
-  /// Current count of active relay sockets.
-  int get connectedRelayCount => _channels.length;
+  /// Current count of ready relay sockets.
+  int get connectedRelayCount => _readyChannels.length;
 
-  /// Opens WebSocket connections to the configured relays and subscribes to
-  /// ephemeral room events tagged with the opaque derived topic hash.
+  /// Opens WebSocket connections to the configured relays, waits until at least
+  /// one relay completes its WebSocket handshake (up to [readyTimeout]), and
+  /// subscribes to ephemeral room events tagged with the opaque topic hash.
   Future<void> connect({
     required String roomId,
     required String secretKeyBase64Url,
+    Duration readyTimeout = const Duration(milliseconds: 2500),
   }) async {
     await disconnect();
 
+    _connectGeneration += 1;
+    final generation = _connectGeneration;
     _roomId = roomId;
     _secretKey = secretKeyBase64Url;
     _privateKeyHex ??= _signer.generatePrivateKeyHex();
@@ -79,9 +90,10 @@ final class NostrRelaySignalingClient {
       secretKeyBase64Url: secretKeyBase64Url,
     );
     _subscriptionId = 'amitas_${_roomTopicHash!.substring(0, 8)}';
+    _anyRelayReadyCompleter = Completer<void>();
 
     final sinceSeconds =
-        (DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000) - 30;
+        (DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000) - 45;
     final reqPayload = jsonEncode([
       'REQ',
       _subscriptionId,
@@ -93,27 +105,27 @@ final class NostrRelaySignalingClient {
     ]);
 
     for (final url in _relayUrls) {
-      try {
-        final channel = _channelFactory(Uri.parse(url));
-        _channels[url] = channel;
-        _notifyRelayCount();
+      unawaited(
+        _connectSingleRelay(
+          url: url,
+          reqPayload: reqPayload,
+          generation: generation,
+        ),
+      );
+    }
 
-        final sub = channel.stream.listen(
-          _handleRelayFrame,
-          onError: (_) => _dropRelay(url),
-          onDone: () => _dropRelay(url),
-        );
-        _subscriptions.add(sub);
-
-        channel.sink.add(reqPayload);
-      } on Object {
-        _dropRelay(url);
-      }
+    // Wait briefly until at least one relay socket is genuinely open before
+    // returning so subsequent `publishSignal` calls actually hit the wire.
+    try {
+      await _anyRelayReadyCompleter!.future.timeout(readyTimeout);
+    } on TimeoutException {
+      // Relays continue connecting asynchronously in background.
     }
   }
 
   /// Encrypts [signalPayload] with AES-256-GCM, signs it as a NIP-01 ephemeral
-  /// event (kind `24071`), and publishes it across all connected relays.
+  /// event (kind `24071`), and publishes it across all ready relays (buffering
+  /// briefly for relays still completing their handshake).
   Future<void> publishSignal(Map<String, Object?> signalPayload) async {
     final roomId = _roomId;
     final secretKey = _secretKey;
@@ -122,8 +134,7 @@ final class NostrRelaySignalingClient {
     if (roomId == null ||
         secretKey == null ||
         topicHash == null ||
-        privateKey == null ||
-        _channels.isEmpty) {
+        privateKey == null) {
       return;
     }
 
@@ -143,7 +154,13 @@ final class NostrRelaySignalingClient {
     _seenEventIds.add(eventId);
 
     final frame = jsonEncode(['EVENT', event]);
-    for (final entry in _channels.entries.toList()) {
+    _pruneOutbox();
+    _recentOutbox.add(_QueuedFrame(frame: frame, createdAt: DateTime.now()));
+    if (_recentOutbox.length > 25) {
+      _recentOutbox.removeAt(0);
+    }
+
+    for (final entry in _readyChannels.entries.toList()) {
       try {
         entry.value.sink.add(frame);
       } on Object {
@@ -154,8 +171,9 @@ final class NostrRelaySignalingClient {
 
   /// Disconnects from all Nostr relays and clears active subscriptions.
   Future<void> disconnect() async {
+    _connectGeneration += 1;
     final subId = _subscriptionId;
-    for (final channel in _channels.values) {
+    for (final channel in _allChannels.values) {
       try {
         if (subId != null) {
           channel.sink.add(jsonEncode(['CLOSE', subId]));
@@ -165,7 +183,9 @@ final class NostrRelaySignalingClient {
         // Ignore already-closed relay sockets.
       }
     }
-    _channels.clear();
+    _readyChannels.clear();
+    _allChannels.clear();
+    _recentOutbox.clear();
     for (final sub in _subscriptions) {
       await sub.cancel();
     }
@@ -178,6 +198,52 @@ final class NostrRelaySignalingClient {
     await disconnect();
     await _incomingController.close();
     await _connectedCountController.close();
+  }
+
+  Future<void> _connectSingleRelay({
+    required String url,
+    required String reqPayload,
+    required int generation,
+  }) async {
+    try {
+      final channel = _channelFactory(Uri.parse(url));
+      if (generation != _connectGeneration) {
+        unawaited(channel.sink.close());
+        return;
+      }
+      _allChannels[url] = channel;
+
+      await channel.ready.timeout(const Duration(seconds: 6));
+      if (generation != _connectGeneration) {
+        unawaited(channel.sink.close());
+        return;
+      }
+
+      _readyChannels[url] = channel;
+      if (_anyRelayReadyCompleter != null &&
+          !_anyRelayReadyCompleter!.isCompleted) {
+        _anyRelayReadyCompleter!.complete();
+      }
+      _notifyRelayCount();
+
+      final sub = channel.stream.listen(
+        _handleRelayFrame,
+        onError: (_) => _dropRelay(url),
+        onDone: () => _dropRelay(url),
+      );
+      _subscriptions.add(sub);
+
+      channel.sink.add(reqPayload);
+
+      // Replay any recent signaling frames (e.g. HOST_RESUMED / ANSWER) onto
+      // this newly opened relay so late-connecting relays stay in sync.
+      _pruneOutbox();
+      for (final queued in List<_QueuedFrame>.of(_recentOutbox)) {
+        channel.sink.add(queued.frame);
+      }
+    } on Object {
+      _dropRelay(url);
+    }
   }
 
   Future<void> _handleRelayFrame(dynamic raw) async {
@@ -216,15 +282,29 @@ final class NostrRelaySignalingClient {
     }
   }
 
+  void _pruneOutbox() {
+    final cutoff = DateTime.now().subtract(_outboxTtl);
+    _recentOutbox.removeWhere((item) => item.createdAt.isBefore(cutoff));
+  }
+
   void _dropRelay(String url) {
-    if (_channels.remove(url) != null) {
+    final removedReady = _readyChannels.remove(url) != null;
+    _allChannels.remove(url);
+    if (removedReady) {
       _notifyRelayCount();
     }
   }
 
   void _notifyRelayCount() {
     if (!_connectedCountController.isClosed) {
-      _connectedCountController.add(_channels.length);
+      _connectedCountController.add(_readyChannels.length);
     }
   }
+}
+
+final class _QueuedFrame {
+  const _QueuedFrame({required this.frame, required this.createdAt});
+
+  final String frame;
+  final DateTime createdAt;
 }

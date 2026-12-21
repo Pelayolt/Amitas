@@ -2,7 +2,9 @@
  * Ephemeral multi-relay WebSocket signaling client over free public Nostr
  * relays (NIP-01 kind 24071) with AES-256-GCM payload encryption.
  *
- * Guests disconnect from relays the instant the WebRTC RTCDataChannel opens.
+ * Waits briefly for at least one relay handshake before returning from
+ * `connect()` and replays recent outbound frames (8 s TTL) to slower-opening
+ * relays so OFFER/ICE/HOST_RESUMED packets are never lost in transit.
  */
 
 import {
@@ -20,6 +22,8 @@ export const DEFAULT_NOSTR_RELAYS = [
   'wss://nos.lol',
   'wss://relay.primal.net',
 ];
+
+const OUTBOX_TTL_MS = 8000;
 
 export class NostrSignalingClient {
   constructor({
@@ -39,17 +43,21 @@ export class NostrSignalingClient {
     this.subId = null;
     this.privateKeyHex = generatePrivateKeyHex();
     this.publicKeyHex = derivePublicKeyHex(this.privateKeyHex);
-    this.pendingOutbox = [];
+    this.recentOutbox = [];
+    this.connectGen = 0;
   }
 
-  async connect({ roomId, secretKey }) {
+  async connect({ roomId, secretKey, readyTimeoutMs = 2000 }) {
     this.disconnect();
+    this.connectGen += 1;
+    const gen = this.connectGen;
+
     this.roomId = roomId;
     this.secretKey = secretKey;
     this.topicHash = await deriveRoomTopicHash(roomId, secretKey);
     this.subId = `amitas_${this.topicHash.slice(0, 8)}`;
 
-    const since = Math.floor(Date.now() / 1000) - 30;
+    const since = Math.floor(Date.now() / 1000) - 45;
     const reqFrame = JSON.stringify([
       'REQ',
       this.subId,
@@ -60,16 +68,31 @@ export class NostrSignalingClient {
       },
     ]);
 
+    let resolveAnyOpen;
+    const anyOpenPromise = new Promise((resolve) => {
+      resolveAnyOpen = resolve;
+    });
+
     for (const url of this.relays) {
       try {
         const ws = this.webSocketFactory(url);
         this.sockets.set(url, ws);
 
         ws.onopen = () => {
+          if (gen !== this.connectGen) {
+            try {
+              ws.close();
+            } catch {
+              // Ignore close error.
+            }
+            return;
+          }
+          resolveAnyOpen();
           try {
             ws.send(reqFrame);
-            for (const queuedFrame of this.pendingOutbox) {
-              ws.send(queuedFrame);
+            this._pruneOutbox();
+            for (const entry of this.recentOutbox) {
+              ws.send(entry.frame);
             }
           } catch {
             // Ignore transient open race errors.
@@ -91,6 +114,11 @@ export class NostrSignalingClient {
         this.sockets.delete(url);
       }
     }
+
+    await Promise.race([
+      anyOpenPromise,
+      new Promise((resolve) => setTimeout(resolve, readyTimeoutMs)),
+    ]);
   }
 
   async publish(signalPayload) {
@@ -108,24 +136,25 @@ export class NostrSignalingClient {
     this.seenIds.add(event.id);
     const frame = JSON.stringify(['EVENT', event]);
 
-    let sentAtLeastOnce = false;
+    this._pruneOutbox();
+    this.recentOutbox.push({ frame, createdAt: Date.now() });
+    if (this.recentOutbox.length > 25) {
+      this.recentOutbox.shift();
+    }
+
     for (const ws of this.sockets.values()) {
       if (ws.readyState === 1) {
         try {
           ws.send(frame);
-          sentAtLeastOnce = true;
         } catch {
           // Ignore single relay failure.
         }
       }
     }
-    if (!sentAtLeastOnce) {
-      this.pendingOutbox.push(frame);
-      if (this.pendingOutbox.length > 20) this.pendingOutbox.shift();
-    }
   }
 
   disconnect() {
+    this.connectGen += 1;
     for (const ws of this.sockets.values()) {
       try {
         if (ws.readyState === 1 && this.subId) {
@@ -137,7 +166,14 @@ export class NostrSignalingClient {
       }
     }
     this.sockets.clear();
-    this.pendingOutbox = [];
+    this.recentOutbox = [];
+  }
+
+  _pruneOutbox() {
+    const cutoff = Date.now() - OUTBOX_TTL_MS;
+    this.recentOutbox = this.recentOutbox.filter(
+      (entry) => entry.createdAt >= cutoff,
+    );
   }
 
   async _handleFrame(rawData) {

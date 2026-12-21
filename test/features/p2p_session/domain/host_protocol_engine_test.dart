@@ -178,6 +178,19 @@ void main() {
         1,
       );
       expect(engine.connectedGuestPublicIds, {'p_2'});
+
+      // Reconnecting over transport_c while transport_b is still zombie-bound
+      // reports replacedPeerId so the WebRTC adapter can close it immediately.
+      final zombieSwap = engine.handlePeerMessage(
+        peerId: 'transport_c',
+        message: JoinMessage(
+          clientId: clientId,
+          name: 'Carmen',
+          colorIndex: 3,
+        ),
+      );
+      expect(zombieSwap.assignedPublicId, 'p_2');
+      expect(zombieSwap.replacedPeerId, 'transport_b');
     });
 
     test(

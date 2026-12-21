@@ -15,9 +15,15 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 /// Concrete star-topology [P2pHostSessionRepository] adapter backed by
 /// `flutter_webrtc`, encrypted Nostr signaling, and `wakelock_plus`.
 ///
-/// The Flutter Host acts as the Single Source of Truth while the table is open,
-/// maintaining `Map<String, _GuestPeerTransport>` decoupled from domain
-/// identities inside [HostProtocolEngine].
+/// Resilience features:
+/// - Application-level `PING`/`PONG` heartbeat every 4 s to detect zombie
+///   channels after OS background suspension without waiting for SCTP timeouts.
+/// - Buffers early trickle ICE candidates received before
+///   `setRemoteDescription`.
+/// - On `resumeHosting()`, reopens Nostr relays (awaiting real readiness),
+///   probes existing channels (evicting zombies), and emits staged
+///   `HOST_RESUMED` beacons (`0s`, `+2s`, `+5s`) so waiting guests reconnect
+///   immediately and drain `pendingActions`.
 final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
   /// Creates a [WebRtcHostSessionAdapter].
   WebRtcHostSessionAdapter({
@@ -32,16 +38,21 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
     'sdpSemantics': 'unified-plan',
   };
 
+  static const Duration _heartbeatInterval = Duration(seconds: 4);
+  static const Duration _zombieTimeout = Duration(seconds: 11);
+
   final NostrRelaySignalingClient _signaling;
   final StreamController<P2pHostSessionSnapshot> _snapshotController =
       StreamController<P2pHostSessionSnapshot>.broadcast();
 
   final Map<String, _GuestPeerTransport> _peers = {};
+  final List<Timer> _resumeBeaconTimers = [];
 
   HostProtocolEngine? _engine;
   GuestInviteLink? _activeLink;
   StreamSubscription<Map<String, Object?>>? _signalSub;
   StreamSubscription<int>? _relayCountSub;
+  Timer? _heartbeatTimer;
   int _resumeEpoch = 0;
 
   @override
@@ -69,6 +80,8 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
         roomId: inviteLink.roomId,
         secretKeyBase64Url: inviteLink.secretKey,
       );
+
+      _startHeartbeat();
 
       final snapshot = _buildSnapshot();
       _emitSnapshot();
@@ -108,34 +121,52 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
 
     try {
       _emitSnapshot(isReconnecting: true);
+      _cancelResumeBeacons();
       await _enableWakelockSafely();
 
-      // Re-open Nostr signaling sockets that iOS/Android closed in background.
+      // Re-open Nostr signaling sockets and wait until at least 1 relay is
+      // ready before emitting HOST_RESUMED beacons.
       await _signaling.connect(
         roomId: link.roomId,
         secretKeyBase64Url: link.secretKey,
       );
 
-      // Tear down stale disconnected peer connections so guests can perform
-      // a clean, fast ICE restart.
-      final stalePeerIds = <String>[];
-      for (final entry in _peers.entries) {
-        final channelState = entry.value.channel?.state;
-        if (channelState != RTCDataChannelState.RTCDataChannelOpen) {
-          stalePeerIds.add(entry.key);
+      // Tear down clearly closed channels and immediately PING remaining ones
+      // so half-open zombie sockets from OS suspension are evicted fast.
+      final probeTime = DateTime.now();
+      for (final entry in _peers.entries.toList()) {
+        final transport = entry.value;
+        if (!transport.isChannelOpen) {
+          await _closePeer(entry.key);
+        } else {
+          transport.lastActivityAt = probeTime.subtract(
+            const Duration(seconds: 8),
+          );
+          _sendToPeer(entry.key, <String, Object?>{
+            'type': 'PING',
+            'ts': probeTime.millisecondsSinceEpoch,
+          });
         }
       }
-      for (final peerId in stalePeerIds) {
-        await _closePeer(peerId);
-      }
 
-      // Broadcast encrypted HOST_RESUMED epoch so waiting guests immediately
-      // initiate a fresh WebRTC Offer and drain their `pendingActions`.
+      // Broadcast staged HOST_RESUMED beacons (0s, +2s, +5s) so guests whose
+      // browsers were reconnecting to relays never miss the wake-up signal.
       _resumeEpoch += 1;
-      await _signaling.publishSignal(<String, Object?>{
-        's': 'HOST_RESUMED',
-        'epoch': _resumeEpoch,
-      });
+      final epoch = _resumeEpoch;
+      await _publishHostResumed(epoch);
+      _resumeBeaconTimers
+        ..add(
+          Timer(
+            const Duration(seconds: 2),
+            () => unawaited(_publishHostResumed(epoch)),
+          ),
+        )
+        ..add(
+          Timer(
+            const Duration(seconds: 5),
+            () => unawaited(_publishHostResumed(epoch)),
+          ),
+        );
 
       _emitSnapshot();
       return const Success(null);
@@ -153,6 +184,10 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
 
   @override
   Future<void> stopHosting() async {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    _cancelResumeBeacons();
+
     await _signalSub?.cancel();
     _signalSub = null;
     await _relayCountSub?.cancel();
@@ -168,6 +203,40 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
 
     _engine = null;
     _activeLink = null;
+  }
+
+  void _startHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = Timer.periodic(_heartbeatInterval, (_) {
+      final now = DateTime.now();
+      for (final entry in _peers.entries.toList()) {
+        final transport = entry.value;
+        if (!transport.isChannelOpen) continue;
+        if (now.difference(transport.lastActivityAt) > _zombieTimeout) {
+          unawaited(_closePeer(entry.key));
+          continue;
+        }
+        _sendToPeer(entry.key, <String, Object?>{
+          'type': 'PING',
+          'ts': now.millisecondsSinceEpoch,
+        });
+      }
+    });
+  }
+
+  Future<void> _publishHostResumed(int epoch) async {
+    if (_activeLink == null || _engine == null) return;
+    await _signaling.publishSignal(<String, Object?>{
+      's': 'HOST_RESUMED',
+      'epoch': epoch,
+    });
+  }
+
+  void _cancelResumeBeacons() {
+    for (final timer in _resumeBeaconTimers) {
+      timer.cancel();
+    }
+    _resumeBeaconTimers.clear();
   }
 
   Future<void> _handleIncomingSignal(Map<String, Object?> signal) async {
@@ -188,7 +257,6 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
     final sdpType = (signal['sdpType'] as String?) ?? 'offer';
     if (peerId.isEmpty || sdp == null || sdp.isEmpty) return;
 
-    // Close any prior transport under the same peerId before renegotiation.
     if (_peers.containsKey(peerId)) {
       await _closePeer(peerId, notifyEngine: false);
     }
@@ -214,21 +282,32 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
         }
         ..onConnectionState = (state) {
           if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
-              state == RTCPeerConnectionState.RTCPeerConnectionStateClosed ||
-              state ==
-                  RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
+              state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
             unawaited(_closePeer(peerId));
           }
         }
         ..onDataChannel = (channel) {
-          transport.channel = channel;
+          transport
+            ..channel = channel
+            ..isChannelOpen =
+                channel.state == RTCDataChannelState.RTCDataChannelOpen
+            ..lastActivityAt = DateTime.now();
           channel
             ..onDataChannelState = (dcState) {
-              if (dcState == RTCDataChannelState.RTCDataChannelClosed) {
+              if (dcState == RTCDataChannelState.RTCDataChannelOpen) {
+                transport
+                  ..isChannelOpen = true
+                  ..lastActivityAt = DateTime.now();
+              } else if (dcState == RTCDataChannelState.RTCDataChannelClosed ||
+                  dcState == RTCDataChannelState.RTCDataChannelClosing) {
+                transport.isChannelOpen = false;
                 unawaited(_closePeer(peerId));
               }
             }
             ..onMessage = (message) {
+              transport
+                ..isChannelOpen = true
+                ..lastActivityAt = DateTime.now();
               if (!message.isBinary) {
                 _handleDataChannelText(peerId, message.text);
               }
@@ -236,6 +315,18 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
         };
 
       await pc.setRemoteDescription(RTCSessionDescription(sdp, sdpType));
+      transport.remoteDescriptionSet = true;
+
+      // Flush any early ICE candidates that arrived before OFFER completed.
+      for (final candidate in transport.pendingIceCandidates) {
+        try {
+          await pc.addCandidate(candidate);
+        } on Object {
+          // Ignore invalid early candidate.
+        }
+      }
+      transport.pendingIceCandidates.clear();
+
       final answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
 
@@ -264,10 +355,14 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
     final sdpMLineIndex = rawCand['sdpMLineIndex'] as int?;
     if (candidateStr == null || candidateStr.isEmpty) return;
 
+    final candidate = RTCIceCandidate(candidateStr, sdpMid, sdpMLineIndex);
+    if (!transport.remoteDescriptionSet) {
+      transport.pendingIceCandidates.add(candidate);
+      return;
+    }
+
     try {
-      await transport.connection.addCandidate(
-        RTCIceCandidate(candidateStr, sdpMid, sdpMLineIndex),
-      );
+      await transport.connection.addCandidate(candidate);
     } on Object {
       // Ignore late or duplicate ICE candidates.
     }
@@ -281,11 +376,29 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
       final decoded = jsonDecode(rawText);
       if (decoded is! Map<String, Object?>) return;
 
+      final type = decoded['type'] as String?;
+      if (type == 'PING') {
+        _sendToPeer(peerId, <String, Object?>{
+          'type': 'PONG',
+          'ts': decoded['ts'],
+        });
+        return;
+      }
+      if (type == 'PONG') {
+        // Activity timestamp already refreshed on message arrival.
+        return;
+      }
+
       final message = P2pProtocolMessage.parseInbound(decoded);
       final outcome = engine.handlePeerMessage(
         peerId: peerId,
         message: message,
       );
+
+      // Clean up superseded zombie transport immediately on guest reconnect.
+      if (outcome.replacedPeerId != null) {
+        unawaited(_closePeer(outcome.replacedPeerId!, notifyEngine: false));
+      }
 
       for (final rejection in outcome.rejections) {
         _sendToPeer(peerId, rejection.toJson());
@@ -314,8 +427,7 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
     for (final peerId in _peers.keys) {
       final sync = engine.buildStateSyncForPeer(
         peerId,
-        ackedActionIds:
-            peerId == actingPeerId ? ackedActionIds : const [],
+        ackedActionIds: peerId == actingPeerId ? ackedActionIds : const [],
       );
       _sendToPeer(peerId, sync.toJson());
     }
@@ -328,15 +440,16 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
   }
 
   void _sendToPeer(String peerId, Map<String, Object?> json) {
-    final channel = _peers[peerId]?.channel;
-    if (channel == null ||
-        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+    final transport = _peers[peerId];
+    final channel = transport?.channel;
+    if (transport == null || channel == null || !transport.isChannelOpen) {
       return;
     }
     try {
       channel.send(RTCDataChannelMessage(jsonEncode(json)));
     } on Object {
-      // Broken channel will be cleaned up on close/resume.
+      transport.isChannelOpen = false;
+      unawaited(_closePeer(peerId));
     }
   }
 
@@ -346,6 +459,7 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
   }) async {
     final transport = _peers.remove(peerId);
     if (transport == null) return;
+    transport.isChannelOpen = false;
     try {
       await transport.channel?.close();
     } on Object {
@@ -406,9 +520,13 @@ final class _GuestPeerTransport {
   _GuestPeerTransport({
     required this.peerId,
     required this.connection,
-  });
+  }) : lastActivityAt = DateTime.now();
 
   final String peerId;
   final RTCPeerConnection connection;
+  final List<RTCIceCandidate> pendingIceCandidates = [];
   RTCDataChannel? channel;
+  bool isChannelOpen = false;
+  bool remoteDescriptionSet = false;
+  DateTime lastActivityAt;
 }

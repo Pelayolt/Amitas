@@ -91,6 +91,11 @@ body {
   color: var(--brand);
 }
 
+.status-pill.is-clickable {
+  cursor: pointer;
+  border: 1px solid currentColor;
+}
+
 .banner-bar {
   border-radius: 14px;
   padding: 11px 14px;
