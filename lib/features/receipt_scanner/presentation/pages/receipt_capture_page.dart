@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:amitas/core/di/service_locator.dart';
 import 'package:amitas/core/result/result.dart';
 import 'package:amitas/core/theme/app_theme.dart';
@@ -29,6 +31,17 @@ class ReceiptCapturePage extends StatelessWidget {
           appBar: AppBar(
             title: const Text('A Mitas'),
             actions: [
+              if (state is ReceiptScannerLoaded &&
+                  state.sourceImagePath != null &&
+                  File(state.sourceImagePath!).existsSync())
+                IconButton(
+                  tooltip: 'Ver foto del ticket',
+                  onPressed: () => _showReceiptPhotoDialog(
+                    context,
+                    state.sourceImagePath!,
+                  ),
+                  icon: const Icon(Icons.image_search_rounded),
+                ),
               if (state is ReceiptScannerLoaded)
                 IconButton(
                   tooltip: 'Escanear otro ticket',
@@ -402,9 +415,15 @@ class _EditableReceiptView extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'El total impreso (${state.reportedTotal!.format()}) no '
-                      'coincide con la suma (${state.netItemsTotal.format()}). '
-                      'Toca cualquier línea para corregirla.',
+                      () {
+                        final diff = state.totalDiscrepancy!;
+                        final deltaLabel = diff.isNegative
+                            ? 'Faltan ${diff.abs.format()}'
+                            : 'Sobran ${diff.abs.format()}';
+                        return '$deltaLabel respecto al total impreso '
+                            '(${state.reportedTotal!.format()}). '
+                            'Toca cualquier línea para corregirla.';
+                      }(),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: AppTheme.pendingAmber,
                         fontWeight: FontWeight.w600,
@@ -627,4 +646,35 @@ class _ReceiptTitleDialogState extends State<_ReceiptTitleDialog> {
       ],
     );
   }
+}
+
+void _showReceiptPhotoDialog(BuildContext context, String imagePath) {
+  showDialog<void>(
+    context: context,
+    builder: (dialogContext) => Dialog.fullscreen(
+      backgroundColor: Colors.black,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          title: const Text('Foto del ticket'),
+          leading: IconButton(
+            tooltip: 'Cerrar',
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            icon: const Icon(Icons.close_rounded),
+          ),
+        ),
+        body: InteractiveViewer(
+          maxScale: 5,
+          child: Center(
+            child: Image.file(
+              File(imagePath),
+              fit: BoxFit.contain,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

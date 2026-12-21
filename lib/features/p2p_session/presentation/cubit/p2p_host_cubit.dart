@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:amitas/core/result/result.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
 import 'package:amitas/features/history/domain/usecases/save_bill_use_case.dart';
+import 'package:amitas/features/p2p_session/domain/entities/guest_invite_link.dart';
 import 'package:amitas/features/p2p_session/domain/repositories/p2p_host_session_repository.dart';
 import 'package:amitas/features/p2p_session/domain/usecases/generate_guest_invite_link_use_case.dart';
 import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_state.dart';
@@ -35,6 +36,16 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
   /// Current configured GitHub Pages base URL.
   String get baseUrl => _baseUrl;
 
+  /// Active or pending [GuestInviteLink] bound to this Host session.
+  ///
+  /// Available synchronously the instant [startSession] is invoked so the QR
+  /// sheet and Host signaling never diverge on `roomId` or `secretKey`.
+  GuestInviteLink? get currentInviteLink => switch (state) {
+        P2pHostActive(:final snapshot) => snapshot.inviteLink,
+        P2pHostStarting(:final inviteLink) => inviteLink,
+        _ => null,
+      };
+
   /// Starts hosting a live collaborative table session for [bill] (or updates
   /// the base URL / compressed QR link if already hosting).
   Future<void> startSession({
@@ -46,12 +57,13 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
         : _baseUrl;
     final existingActive =
         state is P2pHostActive ? (state as P2pHostActive).snapshot : null;
+    final existingLink = currentInviteLink;
 
     final linkResult = _generateInviteLink(
       bill: bill,
       baseUrl: targetBase,
-      roomId: existingActive?.inviteLink.roomId,
-      secretKey: existingActive?.inviteLink.secretKey,
+      roomId: existingLink?.roomId,
+      secretKey: existingLink?.secretKey,
     );
 
     switch (linkResult) {
@@ -77,7 +89,10 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
           return;
         }
 
-        emit(const P2pHostStarting());
+        // Emit P2pHostStarting synchronously with the generated link BEFORE
+        // awaiting Nostr/WebRTC setup so the QR modal immediately shares the
+        // exact same roomId and secretKey.
+        emit(P2pHostStarting(inviteLink: value, baseUrl: targetBase));
         await _snapshotSub?.cancel();
         _snapshotSub = _sessionRepository.snapshots.listen((snapshot) {
           _lastBroadcastBill = snapshot.bill;

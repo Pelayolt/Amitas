@@ -4,7 +4,6 @@ import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
 import 'package:amitas/features/p2p_session/presentation/cubit/invite_link_cubit.dart';
 import 'package:amitas/features/p2p_session/presentation/cubit/invite_link_state.dart';
 import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_cubit.dart';
-import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -17,9 +16,7 @@ Future<void> showInviteTableQrSheet(
   required Bill bill,
   P2pHostCubit? p2pHostCubit,
 }) {
-  final activeSnapshot = p2pHostCubit?.state is P2pHostActive
-      ? (p2pHostCubit!.state as P2pHostActive).snapshot
-      : null;
+  final hostLink = p2pHostCubit?.currentInviteLink;
 
   return showModalBottomSheet<void>(
     context: context,
@@ -31,8 +28,8 @@ Future<void> showInviteTableQrSheet(
         ..generateForBill(
           bill,
           baseUrl: p2pHostCubit?.baseUrl,
-          roomId: activeSnapshot?.inviteLink.roomId,
-          secretKey: activeSnapshot?.inviteLink.secretKey,
+          roomId: hostLink?.roomId,
+          secretKey: hostLink?.secretKey,
         ),
       child: _InviteTableQrSheetBody(
         bill: bill,
@@ -248,7 +245,13 @@ class _InviteTableQrSheetBody extends StatelessWidget {
       builder: (_) => _BaseUrlDialog(initialUrl: currentUrl),
     );
     if (updated != null && updated.trim().isNotEmpty) {
-      cubit.generateForBill(bill, baseUrl: updated);
+      final hostLink = p2pHostCubit?.currentInviteLink;
+      cubit.generateForBill(
+        bill,
+        baseUrl: updated,
+        roomId: hostLink?.roomId,
+        secretKey: hostLink?.secretKey,
+      );
       await p2pHostCubit?.startSession(bill: bill, baseUrl: updated);
     }
   }

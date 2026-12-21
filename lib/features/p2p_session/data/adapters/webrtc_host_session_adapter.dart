@@ -46,6 +46,7 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
       StreamController<P2pHostSessionSnapshot>.broadcast();
 
   final Map<String, _GuestPeerTransport> _peers = {};
+  final Map<String, List<RTCIceCandidate>> _earlyIceByPeerId = {};
   final List<Timer> _resumeBeaconTimers = [];
 
   HostProtocolEngine? _engine;
@@ -82,6 +83,11 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
       );
 
       _startHeartbeat();
+
+      // Emit an initial wake beacon in case a guest opened the QR/link a
+      // moment before the Host completed its first relay handshake.
+      _resumeEpoch += 1;
+      unawaited(_publishHostResumed(_resumeEpoch));
 
       final snapshot = _buildSnapshot();
       _emitSnapshot();
@@ -197,6 +203,7 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
       await _closePeer(peerId, notifyEngine: false);
     }
     _peers.clear();
+    _earlyIceByPeerId.clear();
 
     await _signaling.disconnect();
     await _disableWakelockSafely();
@@ -286,6 +293,12 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
             unawaited(_closePeer(peerId));
           }
         }
+        ..onIceConnectionState = (state) {
+          if (state == RTCIceConnectionState.RTCIceConnectionStateFailed ||
+              state == RTCIceConnectionState.RTCIceConnectionStateClosed) {
+            unawaited(_closePeer(peerId));
+          }
+        }
         ..onDataChannel = (channel) {
           transport
             ..channel = channel
@@ -317,8 +330,13 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
       await pc.setRemoteDescription(RTCSessionDescription(sdp, sdpType));
       transport.remoteDescriptionSet = true;
 
-      // Flush any early ICE candidates that arrived before OFFER completed.
-      for (final candidate in transport.pendingIceCandidates) {
+      // Flush any early ICE candidates that arrived before OFFER or while
+      // `createPeerConnection` was initializing.
+      final preOfferCandidates = _earlyIceByPeerId.remove(peerId) ?? const [];
+      for (final candidate in [
+        ...preOfferCandidates,
+        ...transport.pendingIceCandidates,
+      ]) {
         try {
           await pc.addCandidate(candidate);
         } on Object {
@@ -345,17 +363,26 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
     final to = signal['to'] as String?;
     final from = signal['from'] as String?;
     if (to != 'host' || from == null) return;
-    final transport = _peers[from];
-    if (transport == null) return;
 
     final rawCand = signal['candidate'];
     if (rawCand is! Map<String, Object?>) return;
     final candidateStr = rawCand['candidate'] as String?;
     final sdpMid = rawCand['sdpMid'] as String?;
-    final sdpMLineIndex = rawCand['sdpMLineIndex'] as int?;
+    final sdpMLineIndex = (rawCand['sdpMLineIndex'] as num?)?.toInt();
     if (candidateStr == null || candidateStr.isEmpty) return;
 
     final candidate = RTCIceCandidate(candidateStr, sdpMid, sdpMLineIndex);
+    final transport = _peers[from];
+    if (transport == null) {
+      // Buffer ICE candidates that arrive before OFFER finishes decrypting or
+      // while native `createPeerConnection` is still initializing.
+      final queue = _earlyIceByPeerId.putIfAbsent(from, () => []);
+      if (queue.length < 40) {
+        queue.add(candidate);
+      }
+      return;
+    }
+
     if (!transport.remoteDescriptionSet) {
       transport.pendingIceCandidates.add(candidate);
       return;
@@ -457,6 +484,7 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
     String peerId, {
     bool notifyEngine = true,
   }) async {
+    _earlyIceByPeerId.remove(peerId);
     final transport = _peers.remove(peerId);
     if (transport == null) return;
     transport.isChannelOpen = false;

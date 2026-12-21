@@ -62,6 +62,14 @@ final class FakeOcrRepository implements OcrRepository {
   }
 
   @override
+  Future<Result<List<List<RawTextBlock>>, Failure>> extractCandidateBlockSets(
+    String imagePath,
+  ) async {
+    final result = await extractTextBlocks(imagePath);
+    return result.map((blocks) => [blocks]);
+  }
+
+  @override
   Future<void> dispose() async {}
 
   /// Returns realistic coordinate-tagged [RawTextBlock]s for [preset].

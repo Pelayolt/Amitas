@@ -5,8 +5,8 @@ import 'package:amitas/features/receipt_scanner/domain/entities/raw_text_block.d
 import 'package:amitas/features/receipt_scanner/domain/repositories/ocr_repository.dart';
 
 /// Concrete [OcrRepository] adapter delegating on-device recognition to
-/// [MlKitOcrDataSource] and translating infrastructure errors into typed
-/// [OcrFailure] values.
+/// [MlKitOcrDataSource] (with dual-pass receipt preprocessing) and translating
+/// infrastructure errors into typed [OcrFailure] values.
 final class MlKitOcrRepository implements OcrRepository {
   /// Creates an [MlKitOcrRepository].
   const MlKitOcrRepository(this._dataSource);
@@ -17,9 +17,18 @@ final class MlKitOcrRepository implements OcrRepository {
   Future<Result<List<RawTextBlock>, Failure>> extractTextBlocks(
     String imagePath,
   ) async {
+    final candidatesResult = await extractCandidateBlockSets(imagePath);
+    return candidatesResult.map((candidates) => candidates.first);
+  }
+
+  @override
+  Future<Result<List<List<RawTextBlock>>, Failure>> extractCandidateBlockSets(
+    String imagePath,
+  ) async {
     try {
-      final blocks = await _dataSource.recognizeTextLines(imagePath);
-      if (blocks.isEmpty) {
+      final candidates =
+          await _dataSource.recognizeTextLineCandidates(imagePath);
+      if (candidates.isEmpty) {
         return const Err(
           OcrFailure(
             message: 'No se pudo detectar texto en la imagen del ticket.',
@@ -27,7 +36,7 @@ final class MlKitOcrRepository implements OcrRepository {
           ),
         );
       }
-      return Success(blocks);
+      return Success(candidates);
     } on Exception catch (error) {
       return Err(
         OcrFailure(

@@ -1,4 +1,5 @@
 import 'package:amitas/core/error/failure.dart';
+import 'package:amitas/features/p2p_session/domain/entities/guest_invite_link.dart';
 import 'package:amitas/features/p2p_session/domain/repositories/p2p_host_session_repository.dart';
 import 'package:meta/meta.dart';
 
@@ -16,9 +17,32 @@ final class P2pHostInactive extends P2pHostState {
 }
 
 /// Opening Nostr relays and preparing the collaborative room.
+///
+/// Carries the pending [inviteLink] immediately so the QR sheet always uses
+/// the exact same `roomId` and `secretKey` as the Host signaling session.
 final class P2pHostStarting extends P2pHostState {
   /// Creates a [P2pHostStarting].
-  const P2pHostStarting();
+  const P2pHostStarting({
+    this.inviteLink,
+    this.baseUrl,
+  });
+
+  /// Pending room invite link already bound to this Host session.
+  final GuestInviteLink? inviteLink;
+
+  /// Configured static GitHub Pages URL for `/web_guest`.
+  final String? baseUrl;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is P2pHostStarting &&
+        other.inviteLink == inviteLink &&
+        other.baseUrl == baseUrl;
+  }
+
+  @override
+  int get hashCode => Object.hash(inviteLink, baseUrl);
 }
 
 /// Live collaborative table session active on the Flutter Host.

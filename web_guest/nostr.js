@@ -18,9 +18,10 @@ import {
 } from './crypto.js';
 
 export const DEFAULT_NOSTR_RELAYS = [
-  'wss://relay.damus.io',
+  'wss://nostr.mom',
   'wss://nos.lol',
   'wss://relay.primal.net',
+  'wss://relay.snort.social',
 ];
 
 const OUTBOX_TTL_MS = 8000;
@@ -47,7 +48,7 @@ export class NostrSignalingClient {
     this.connectGen = 0;
   }
 
-  async connect({ roomId, secretKey, readyTimeoutMs = 2000 }) {
+  async connect({ roomId, secretKey, readyTimeoutMs = 1500 }) {
     this.disconnect();
     this.connectGen += 1;
     const gen = this.connectGen;

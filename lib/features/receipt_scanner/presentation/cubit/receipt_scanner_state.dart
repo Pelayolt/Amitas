@@ -48,6 +48,7 @@ final class ReceiptScannerLoaded extends ReceiptScannerState {
     this.currencyCode = Money.defaultCurrency,
     this.reportedTotal,
     this.detectedDiscount,
+    this.sourceImagePath,
     List<String> warnings = const [],
   })  : items = List<BillItem>.unmodifiable(items),
         warnings = List<String>.unmodifiable(warnings);
@@ -66,6 +67,10 @@ final class ReceiptScannerLoaded extends ReceiptScannerState {
 
   /// Optional positive discount magnitude detected on the receipt.
   final Money? detectedDiscount;
+
+  /// Optional local file path of the captured receipt photo so the user can
+  /// zoom in and cross-check any line while reviewing OCR results.
+  final String? sourceImagePath;
 
   /// Non-fatal OCR warnings shown above the editable list.
   final List<String> warnings;
@@ -128,6 +133,7 @@ final class ReceiptScannerLoaded extends ReceiptScannerState {
     bool clearReportedTotal = false,
     Money? detectedDiscount,
     bool clearDetectedDiscount = false,
+    String? sourceImagePath,
     List<String>? warnings,
   }) {
     return ReceiptScannerLoaded(
@@ -139,6 +145,7 @@ final class ReceiptScannerLoaded extends ReceiptScannerState {
       detectedDiscount: clearDetectedDiscount
           ? null
           : (detectedDiscount ?? this.detectedDiscount),
+      sourceImagePath: sourceImagePath ?? this.sourceImagePath,
       warnings: warnings ?? this.warnings,
     );
   }
@@ -152,6 +159,7 @@ final class ReceiptScannerLoaded extends ReceiptScannerState {
         other.currencyCode == currencyCode &&
         other.reportedTotal == reportedTotal &&
         other.detectedDiscount == detectedDiscount &&
+        other.sourceImagePath == sourceImagePath &&
         _listEquals(other.warnings, warnings);
   }
 
@@ -162,6 +170,7 @@ final class ReceiptScannerLoaded extends ReceiptScannerState {
         currencyCode,
         reportedTotal,
         detectedDiscount,
+        sourceImagePath,
         Object.hashAll(warnings),
       );
 

@@ -43,9 +43,13 @@ final class ReceiptScannerCubit extends Cubit<ReceiptScannerState> {
 
   /// Runs local OCR and coordinate parsing on [imagePath].
   Future<void> scanImagePath(String imagePath) async {
-    emit(const ReceiptScannerScanning());
+    emit(
+      const ReceiptScannerScanning(
+        statusMessage: 'Mejorando imagen y leyendo ticket en local...',
+      ),
+    );
     final result = await _scanReceiptUseCase(imagePath);
-    _emitParsedResult(result);
+    _emitParsedResult(result, sourceImagePath: imagePath);
   }
 
   /// Loads a realistic bundled Spanish receipt fixture through the real
@@ -118,7 +122,10 @@ final class ReceiptScannerCubit extends Cubit<ReceiptScannerState> {
   /// Resets the scanner flow back to the initial capture view.
   void reset() => emit(const ReceiptScannerInitial());
 
-  void _emitParsedResult(Result<ParsedReceipt, Failure> result) {
+  void _emitParsedResult(
+    Result<ParsedReceipt, Failure> result, {
+    String? sourceImagePath,
+  }) {
     switch (result) {
       case Success(:final value):
         emit(
@@ -128,6 +135,7 @@ final class ReceiptScannerCubit extends Cubit<ReceiptScannerState> {
             currencyCode: value.currencyCode,
             reportedTotal: value.reportedTotal,
             detectedDiscount: value.detectedDiscount,
+            sourceImagePath: sourceImagePath,
             warnings: value.warnings,
           ),
         );

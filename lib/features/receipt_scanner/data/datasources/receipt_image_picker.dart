@@ -44,7 +44,7 @@ final class DeviceReceiptImagePicker implements ReceiptImagePicker {
       };
       final file = await _picker.pickImage(
         source: source,
-        imageQuality: 92,
+        imageQuality: 100,
       );
       return Success(file?.path);
     } on Exception catch (error) {

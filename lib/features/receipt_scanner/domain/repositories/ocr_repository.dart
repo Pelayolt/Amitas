@@ -6,8 +6,15 @@ import 'package:amitas/features/receipt_scanner/domain/entities/raw_text_block.d
 /// text extraction from a receipt image file.
 abstract interface class OcrRepository {
   /// Runs on-device OCR on the image located at [imagePath] and returns the
-  /// recognized [RawTextBlock] fragments with bounding boxes.
+  /// primary recognized [RawTextBlock] fragments with bounding boxes.
   Future<Result<List<RawTextBlock>, Failure>> extractTextBlocks(
+    String imagePath,
+  );
+
+  /// Runs one or more offline OCR passes (e.g., contrast-enhanced thermal
+  /// pass + upright original pass) and returns all non-empty candidate block
+  /// sets so the domain layer can pick the highest-confidence parse.
+  Future<Result<List<List<RawTextBlock>>, Failure>> extractCandidateBlockSets(
     String imagePath,
   );
 

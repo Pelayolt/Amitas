@@ -284,6 +284,260 @@ void main() {
       expect(receipt.totalDiscrepancy, const Money.fromCents(-350));
       expect(receipt.warnings, hasLength(1));
     });
+
+    test(
+        'recovers exact dish-price alignment on tilted photo even when ML Kit '
+        'reports angle=0 for all lines', () {
+      const tiltDeg = 4.5;
+      const rad = tiltDeg * math.pi / 180.0;
+      final cosA = math.cos(rad);
+      final sinA = math.sin(rad);
+
+      RawTextBlock tiltedZeroAngle(
+        String text,
+        double x,
+        double y,
+        double w,
+        double h,
+      ) {
+        final cx = x + (w / 2);
+        final cy = y + (h / 2);
+        final tx = (cx * cosA) - (cy * sinA);
+        final ty = (cx * sinA) + (cy * cosA);
+        return RawTextBlock(
+          text: text,
+          boundingBox: TextBoundingBox(
+            left: tx - (w / 2),
+            top: ty - (h / 2),
+            right: tx + (w / 2),
+            bottom: ty + (h / 2),
+          ),
+          // Explicitly omit skew angle to test multi-angle sweep optimizer!
+        );
+      }
+
+      final blocks = [
+        tiltedZeroAngle('MESON DO PORTO', 160, 40, 260, 32),
+        tiltedZeroAngle('1 NAVAJAS PLANCHA', 40, 120, 260, 26),
+        tiltedZeroAngle('16,00', 580, 120, 80, 26),
+        tiltedZeroAngle('2 ALBARIÑO COPA', 40, 156, 250, 26),
+        tiltedZeroAngle('7,00', 580, 156, 80, 26),
+        tiltedZeroAngle('1 FLAN CASERO', 40, 192, 220, 26),
+        tiltedZeroAngle('4,50', 580, 192, 80, 26),
+        tiltedZeroAngle('TOTAL', 40, 250, 120, 34),
+        tiltedZeroAngle('27,50', 580, 250, 90, 34),
+      ];
+
+      final receipt = parser.parse(blocks).valueOrNull!;
+      expect(receipt.items, hasLength(3));
+      expect(receipt.items[0].name, 'NAVAJAS PLANCHA');
+      expect(receipt.items[0].totalPrice, const Money.fromCents(1600));
+      expect(receipt.items[1].name, 'ALBARIÑO COPA');
+      expect(receipt.items[1].quantity, 2);
+      expect(receipt.items[1].totalPrice, const Money.fromCents(700));
+      expect(receipt.items[2].name, 'FLAN CASERO');
+      expect(receipt.items[2].totalPrice, const Money.fromCents(450));
+      expect(receipt.reportedTotal, const Money.fromCents(2750));
+      expect(receipt.hasDiscrepancy, isFalse);
+    });
+
+    test(
+        'heals thermal OCR noise (12,50E, 12,5O, l,80, 19 50, IVA 10% column, '
+        'trailing minus) and filters boilerplate/zero lines', () {
+      const blocks = [
+        RawTextBlock(
+          text: 'RESTAURANTE MARUXA',
+          boundingBox: TextBoundingBox.fromLTWH(160, 20, 300, 34),
+        ),
+        // Boilerplate with OCR dot in time must NOT become an item
+        RawTextBlock(
+          text: 'FECHA 21/12/2026 14.30',
+          boundingBox: TextBoundingBox.fromLTWH(40, 62, 320, 24),
+        ),
+        RawTextBlock(
+          text: 'MESA 12',
+          boundingBox: TextBoundingBox.fromLTWH(40, 90, 140, 24),
+        ),
+        // Standalone header TOTAL before any items must NOT halt parsing!
+        RawTextBlock(
+          text: 'TOTAL',
+          boundingBox: TextBoundingBox.fromLTWH(560, 118, 90, 24),
+        ),
+        // `E` misread for `€` + trailing IVA% column
+        RawTextBlock(
+          text: '1 PULPO A LA BRASA',
+          boundingBox: TextBoundingBox.fromLTWH(40, 152, 260, 28),
+        ),
+        RawTextBlock(
+          text: '19,50E 10%',
+          boundingBox: TextBoundingBox.fromLTWH(500, 152, 160, 28),
+        ),
+        // `O` misread for `0` + `(21%)`
+        RawTextBlock(
+          text: '2 COPA RIBERA',
+          boundingBox: TextBoundingBox.fromLTWH(40, 188, 220, 28),
+        ),
+        RawTextBlock(
+          text: '7,5O (21%)',
+          boundingBox: TextBoundingBox.fromLTWH(500, 188, 160, 28),
+        ),
+        // `l` misread for `1` + apostrophe decimal
+        RawTextBlock(
+          text: '1 CAFE CON LECHE',
+          boundingBox: TextBoundingBox.fromLTWH(40, 224, 240, 28),
+        ),
+        RawTextBlock(
+          text: "l'80",
+          boundingBox: TextBoundingBox.fromLTWH(560, 224, 90, 28),
+        ),
+        // Faded comma inside rightmost price block (`2 50`)
+        RawTextBlock(
+          text: '1 AGUA CON GAS',
+          boundingBox: TextBoundingBox.fromLTWH(40, 260, 240, 28),
+        ),
+        RawTextBlock(
+          text: '2 50',
+          boundingBox: TextBoundingBox.fromLTWH(560, 260, 90, 28),
+        ),
+        // Zero-price modifier should be skipped
+        RawTextBlock(
+          text: 'SIN HIELO',
+          boundingBox: TextBoundingBox.fromLTWH(40, 294, 160, 24),
+        ),
+        RawTextBlock(
+          text: '0,00',
+          boundingBox: TextBoundingBox.fromLTWH(560, 294, 80, 24),
+        ),
+        // Trailing minus discount (`3,30-`)
+        RawTextBlock(
+          text: 'DTO CLIENTE',
+          boundingBox: TextBoundingBox.fromLTWH(40, 328, 200, 28),
+        ),
+        RawTextBlock(
+          text: '3,30-',
+          boundingBox: TextBoundingBox.fromLTWH(560, 328, 90, 28),
+        ),
+        RawTextBlock(
+          text: 'TOTAL A PAGAR',
+          boundingBox: TextBoundingBox.fromLTWH(40, 372, 240, 34),
+        ),
+        RawTextBlock(
+          text: '€28,00',
+          boundingBox: TextBoundingBox.fromLTWH(540, 372, 110, 34),
+        ),
+      ];
+
+      final receipt = parser.parse(blocks).valueOrNull!;
+      expect(receipt.items, hasLength(4));
+      expect(receipt.items[0].name, 'PULPO A LA BRASA');
+      expect(receipt.items[0].totalPrice, const Money.fromCents(1950));
+      expect(receipt.items[1].name, 'COPA RIBERA');
+      expect(receipt.items[1].quantity, 2);
+      expect(receipt.items[1].totalPrice, const Money.fromCents(750));
+      expect(receipt.items[2].name, 'CAFE CON LECHE');
+      expect(receipt.items[2].totalPrice, const Money.fromCents(180));
+      expect(receipt.items[3].name, 'AGUA CON GAS');
+      expect(receipt.items[3].totalPrice, const Money.fromCents(250));
+      expect(receipt.detectedDiscount, const Money.fromCents(330));
+      expect(receipt.reportedTotal, const Money.fromCents(2800));
+      expect(receipt.hasDiscrepancy, isFalse);
+    });
+
+    test(
+        'supports DESC QTY P.UNIT TOTAL, wrapped 2-line dish names, barcodes, '
+        'and Mercadona 2-line bare unit price', () {
+      const blocks = [
+        RawTextBlock(
+          text: 'TABERNA MODERNA',
+          boundingBox: TextBoundingBox.fromLTWH(160, 20, 280, 32),
+        ),
+        RawTextBlock(
+          text: 'CONCEPTO   CANT   P.U.   IMPORTE',
+          boundingBox: TextBoundingBox.fromLTWH(40, 70, 580, 24),
+        ),
+        // Format: DESC  QTY  P.UNIT  TOTAL
+        RawTextBlock(
+          text: 'CAÑA ESTRELLA',
+          boundingBox: TextBoundingBox.fromLTWH(40, 108, 220, 28),
+        ),
+        RawTextBlock(
+          text: '4',
+          boundingBox: TextBoundingBox.fromLTWH(340, 108, 30, 28),
+        ),
+        RawTextBlock(
+          text: '2,50',
+          boundingBox: TextBoundingBox.fromLTWH(430, 108, 70, 28),
+        ),
+        RawTextBlock(
+          text: '10,00',
+          boundingBox: TextBoundingBox.fromLTWH(550, 108, 90, 28),
+        ),
+        // Wrapped 2-line dish name
+        RawTextBlock(
+          text: '1 ZAMBURIÑAS A LA',
+          boundingBox: TextBoundingBox.fromLTWH(40, 146, 260, 28),
+        ),
+        RawTextBlock(
+          text: 'PLANCHA',
+          boundingBox: TextBoundingBox.fromLTWH(40, 178, 140, 28),
+        ),
+        RawTextBlock(
+          text: '16,50',
+          boundingBox: TextBoundingBox.fromLTWH(550, 178, 90, 28),
+        ),
+        // Mercadona 2-line bare unit price (`4 CERVEZA LATA` + `0,42  1,68`)
+        RawTextBlock(
+          text: '4 CERVEZA LATA',
+          boundingBox: TextBoundingBox.fromLTWH(40, 218, 240, 28),
+        ),
+        RawTextBlock(
+          text: '0,42',
+          boundingBox: TextBoundingBox.fromLTWH(430, 250, 70, 28),
+        ),
+        RawTextBlock(
+          text: '1,68',
+          boundingBox: TextBoundingBox.fromLTWH(560, 250, 80, 28),
+        ),
+        // Leading 12-digit barcode stripped
+        RawTextBlock(
+          text: '841007647210 COCA COLA ZERO',
+          boundingBox: TextBoundingBox.fromLTWH(40, 290, 380, 28),
+        ),
+        RawTextBlock(
+          text: '1,85',
+          boundingBox: TextBoundingBox.fromLTWH(560, 290, 80, 28),
+        ),
+        RawTextBlock(
+          text: 'TOTAL',
+          boundingBox: TextBoundingBox.fromLTWH(40, 340, 120, 34),
+        ),
+        RawTextBlock(
+          text: '30,03',
+          boundingBox: TextBoundingBox.fromLTWH(550, 340, 90, 34),
+        ),
+      ];
+
+      final receipt = parser.parse(blocks).valueOrNull!;
+      expect(receipt.items, hasLength(4));
+      expect(receipt.items[0].name, 'CAÑA ESTRELLA');
+      expect(receipt.items[0].quantity, 4);
+      expect(receipt.items[0].totalPrice, const Money.fromCents(1000));
+
+      expect(receipt.items[1].name, 'ZAMBURIÑAS A LA PLANCHA');
+      expect(receipt.items[1].quantity, 1);
+      expect(receipt.items[1].totalPrice, const Money.fromCents(1650));
+
+      expect(receipt.items[2].name, 'CERVEZA LATA');
+      expect(receipt.items[2].quantity, 4);
+      expect(receipt.items[2].totalPrice, const Money.fromCents(168));
+
+      expect(receipt.items[3].name, 'COCA COLA ZERO');
+      expect(receipt.items[3].quantity, 1);
+      expect(receipt.items[3].totalPrice, const Money.fromCents(185));
+
+      expect(receipt.reportedTotal, const Money.fromCents(3003));
+      expect(receipt.hasDiscrepancy, isFalse);
+    });
   });
 
   group('SpanishReceiptParserStrategy — Error handling (never throws)', () {

@@ -18,7 +18,7 @@ import { NostrSignalingClient } from './nostr.js';
 import { generateClientId } from './storage.js';
 
 export const FALLBACK_TIMEOUT_MS = 4000;
-export const MANUAL_RETRY_TIMEOUT_MS = 6000;
+export const MANUAL_RETRY_TIMEOUT_MS = 8000;
 export const HEARTBEAT_INTERVAL_MS = 4000;
 export const HEARTBEAT_ZOMBIE_MS = 10000;
 
@@ -507,10 +507,16 @@ export class GuestP2pClient {
       const epoch = Number(signal.epoch || 0);
       if (epoch > this.lastResumeEpoch) {
         this.lastResumeEpoch = epoch;
-        if (!this.isChannelOpen() && this.status === 'reconnecting') {
+        const canReoffer =
+          !this.isChannelOpen() &&
+          (this.status === 'reconnecting' ||
+            (this.status === 'connecting' && !this.remoteDescriptionSet));
+        if (canReoffer) {
           this.reconnectAttempt = 0;
           await this._initiateOffer();
-          this._scheduleNextReconnectAttempt();
+          if (this.status === 'reconnecting') {
+            this._scheduleNextReconnectAttempt();
+          }
         }
       }
     }

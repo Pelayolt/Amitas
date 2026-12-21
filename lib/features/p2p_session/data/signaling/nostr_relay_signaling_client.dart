@@ -25,11 +25,13 @@ final class NostrRelaySignalingClient {
         _relayUrls = List<String>.unmodifiable(relayUrls),
         _channelFactory = channelFactory ?? WebSocketChannel.connect;
 
-  /// Default free public Nostr relays supporting NIP-01 ephemeral events.
+  /// Default free public Nostr relays verified for fast NIP-01 ephemeral
+  /// (`kind: 24071`) delivery.
   static const List<String> defaultRelayUrls = [
-    'wss://relay.damus.io',
+    'wss://nostr.mom',
     'wss://nos.lol',
     'wss://relay.primal.net',
+    'wss://relay.snort.social',
   ];
 
   static const Duration _outboxTtl = Duration(seconds: 10);

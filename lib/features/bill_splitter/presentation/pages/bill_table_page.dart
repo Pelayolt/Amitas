@@ -176,7 +176,8 @@ class _ActiveTableScaffold extends StatelessWidget {
             tooltip: 'Invitar a la mesa (QR / Enlace P2P)',
             onPressed: () {
               final p2pCubit = context.read<P2pHostCubit>();
-              if (p2pCubit.state is P2pHostInactive) {
+              if (p2pCubit.state is P2pHostInactive ||
+                  p2pCubit.state is P2pHostError) {
                 p2pCubit.startSession(bill: bill);
               }
               showInviteTableQrSheet(
