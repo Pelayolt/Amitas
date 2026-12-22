@@ -24,6 +24,8 @@ final class BillJsonCodec {
       'tipAfterDiscount': bill.tipAfterDiscount,
       'isLocked': bill.isLocked,
       'receiptReportedTotalCents': bill.receiptReportedTotal?.cents,
+      'p2pRoomId': bill.p2pRoomId,
+      'p2pSecretKey': bill.p2pSecretKey,
       'discount': _encodeAdjustment(bill.discount),
       'tip': _encodeAdjustment(bill.tip),
       'items': [
@@ -104,6 +106,8 @@ final class BillJsonCodec {
       receiptReportedTotal: reportedCents != null
           ? Money.fromCents(reportedCents, currencyCode: currency)
           : null,
+      p2pRoomId: map['p2pRoomId'] as String?,
+      p2pSecretKey: map['p2pSecretKey'] as String?,
     );
   }
 

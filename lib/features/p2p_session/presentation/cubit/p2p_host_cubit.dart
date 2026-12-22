@@ -31,12 +31,18 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
 
   StreamSubscription<P2pHostSessionSnapshot>? _snapshotSub;
   Future<void> _pendingStop = Future<void>.value();
+  final Map<String, ({String roomId, String secretKey})> _billRoomCredentials =
+      {};
   String _baseUrl;
   Bill? _lastBroadcastBill;
   int _sessionGeneration = 0;
 
   /// Current configured GitHub Pages base URL.
   String get baseUrl => _baseUrl;
+
+  /// Returns cached stable `(roomId, secretKey)` for [billId], if any.
+  ({String roomId, String secretKey})? credentialsForBill(String billId) =>
+      _billRoomCredentials[billId];
 
   /// Active or pending [GuestInviteLink] bound to this Host session.
   ///
@@ -50,6 +56,9 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
 
   /// Starts hosting a live collaborative table session for [bill] (or updates
   /// the base URL / compressed QR link if already hosting).
+  ///
+  /// Always reuses the same `(roomId, secretKey)` for a given `bill.id` even
+  /// after [stopSession] or reloading the bill from offline history.
   Future<void> startSession({
     required Bill bill,
     String? baseUrl,
@@ -60,12 +69,17 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
     final existingActive =
         state is P2pHostActive ? (state as P2pHostActive).snapshot : null;
     final existingLink = currentInviteLink;
+    final cachedCreds = _billRoomCredentials[bill.id];
+    final stableRoomId =
+        existingLink?.roomId ?? cachedCreds?.roomId ?? bill.p2pRoomId;
+    final stableSecretKey =
+        existingLink?.secretKey ?? cachedCreds?.secretKey ?? bill.p2pSecretKey;
 
     final linkResult = _generateInviteLink(
       bill: bill,
       baseUrl: targetBase,
-      roomId: existingLink?.roomId,
-      secretKey: existingLink?.secretKey,
+      roomId: stableRoomId,
+      secretKey: stableSecretKey,
     );
 
     switch (linkResult) {
@@ -74,13 +88,25 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
         return;
       case Success(:final value):
         _baseUrl = targetBase;
+        _billRoomCredentials[bill.id] = (
+          roomId: value.roomId,
+          secretKey: value.secretKey,
+        );
+        final billWithRoom = bill.copyWith(
+          p2pRoomId: value.roomId,
+          p2pSecretKey: value.secretKey,
+        );
+
         if (existingActive != null) {
           // Keep existing WebRTC peers & relays alive while updating link URL.
           emit(
             P2pHostActive(
               snapshot: P2pHostSessionSnapshot(
                 inviteLink: value,
-                bill: existingActive.bill,
+                bill: existingActive.bill.copyWith(
+                  p2pRoomId: value.roomId,
+                  p2pSecretKey: value.secretKey,
+                ),
                 connectedPublicIds: existingActive.connectedPublicIds,
                 connectedRelayCount: existingActive.connectedRelayCount,
                 isReconnecting: existingActive.isReconnecting,
@@ -97,8 +123,11 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
         final generation = ++_sessionGeneration;
         emit(P2pHostStarting(inviteLink: value, baseUrl: targetBase));
 
-        await _snapshotSub?.cancel();
+        final previousCancel = _snapshotSub?.cancel();
         _snapshotSub = null;
+        if (previousCancel != null) {
+          unawaited(previousCancel.catchError((Object _) {}));
+        }
         try {
           await _pendingStop;
         } on Object {
@@ -112,10 +141,10 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
           emit(P2pHostActive(snapshot: snapshot, baseUrl: _baseUrl));
         });
 
-        _lastBroadcastBill = bill;
+        _lastBroadcastBill = billWithRoom;
         final startResult = await _sessionRepository.startHosting(
           inviteLink: value,
-          initialBill: bill,
+          initialBill: billWithRoom,
         );
         if (generation != _sessionGeneration || isClosed) {
           if (state is P2pHostInactive) {
@@ -174,24 +203,20 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
   /// indicator flips red without waiting on remote socket close handshakes.
   Future<void> stopSession() async {
     _sessionGeneration += 1;
-    final sub = _snapshotSub;
+    final subCancel = _snapshotSub?.cancel();
     _snapshotSub = null;
     _lastBroadcastBill = null;
     if (!isClosed) {
       emit(const P2pHostInactive());
     }
-    final teardown = _teardownSession(sub);
+    final teardown = _teardownSession(subCancel);
     _pendingStop = teardown;
     await teardown;
   }
 
-  Future<void> _teardownSession(
-    StreamSubscription<P2pHostSessionSnapshot>? sub,
-  ) async {
-    try {
-      await sub?.cancel();
-    } on Object {
-      // Ignore stream cancellation errors.
+  Future<void> _teardownSession(Future<void>? subCancel) async {
+    if (subCancel != null) {
+      unawaited(subCancel.catchError((Object _) {}));
     }
     await _stopHostingSafely();
   }
@@ -207,9 +232,9 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
   @override
   Future<void> close() async {
     _sessionGeneration += 1;
-    final sub = _snapshotSub;
+    final subCancel = _snapshotSub?.cancel();
     _snapshotSub = null;
-    await _teardownSession(sub);
+    await _teardownSession(subCancel);
     return super.close();
   }
 }

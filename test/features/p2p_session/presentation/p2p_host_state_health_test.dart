@@ -5,6 +5,7 @@ import 'package:amitas/core/money/money.dart';
 import 'package:amitas/core/result/result.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_item.dart';
+import 'package:amitas/features/history/data/models/bill_json_codec.dart';
 import 'package:amitas/features/history/domain/entities/saved_bill_entry.dart';
 import 'package:amitas/features/history/domain/repositories/bill_history_repository.dart';
 import 'package:amitas/features/history/domain/usecases/save_bill_use_case.dart';
@@ -261,6 +262,70 @@ void main() {
       expect(cubit.state.healthStatus, P2pHealthStatus.inactive);
       expect(repo.stopCalls, greaterThanOrEqualTo(2));
 
+      await cubit.close();
+      await repo.dispose();
+    });
+
+    test(
+        'reuses the exact same roomId, secretKey, and URL across stop/restart '
+        'and across Drift JSON persistence for the same bill', () async {
+      final repo = _ControllableP2pHostRepo();
+      final cubit = P2pHostCubit(
+        sessionRepository: repo,
+        generateInviteLink: GenerateGuestInviteLinkUseCase(
+          compressor: GzipBase64UrlPayloadCompressor(),
+        ),
+        saveBill: SaveBillUseCase(repository: _NoopHistoryRepo()),
+      );
+
+      await cubit.startSession(bill: sampleBill);
+      final firstLink = cubit.currentInviteLink!;
+
+      // Stop P2P completely and start again for the exact same bill.
+      await cubit.stopSession();
+      expect(cubit.state, isA<P2pHostInactive>());
+
+      await cubit.startSession(bill: sampleBill);
+      final secondLink = cubit.currentInviteLink!;
+
+      expect(secondLink.roomId, firstLink.roomId);
+      expect(secondLink.secretKey, firstLink.secretKey);
+      expect(secondLink.urlString, firstLink.urlString);
+
+      // Persist bill with attached credentials via BillJsonCodec and reopen in
+      // a fresh P2pHostCubit instance (simulating app restart + History load).
+      const codec = BillJsonCodec();
+      final persistedBill = codec.decode(
+        codec.encode(
+          sampleBill.copyWith(
+            p2pRoomId: firstLink.roomId,
+            p2pSecretKey: firstLink.secretKey,
+          ),
+        ),
+      );
+      final freshCubit = P2pHostCubit(
+        sessionRepository: repo,
+        generateInviteLink: GenerateGuestInviteLinkUseCase(
+          compressor: GzipBase64UrlPayloadCompressor(),
+        ),
+        saveBill: SaveBillUseCase(repository: _NoopHistoryRepo()),
+      );
+      await freshCubit.startSession(bill: persistedBill);
+      final reloadedLink = freshCubit.currentInviteLink!;
+
+      expect(reloadedLink.roomId, firstLink.roomId);
+      expect(reloadedLink.secretKey, firstLink.secretKey);
+      expect(reloadedLink.urlString, firstLink.urlString);
+
+      // A different bill still gets its own distinct roomId & secretKey.
+      final otherBill = sampleBill.copyWith(id: 'b_other_table');
+      await freshCubit.stopSession();
+      await freshCubit.startSession(bill: otherBill);
+      final otherLink = freshCubit.currentInviteLink!;
+      expect(otherLink.roomId, isNot(firstLink.roomId));
+      expect(otherLink.secretKey, isNot(firstLink.secretKey));
+
+      await freshCubit.close();
       await cubit.close();
       await repo.dispose();
     });

@@ -1,6 +1,7 @@
 import 'package:amitas/core/di/service_locator.dart';
 import 'package:amitas/core/theme/amitas_widgets.dart';
 import 'package:amitas/core/theme/app_theme.dart';
+import 'package:amitas/core/theme/theme_mode_cubit.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_item.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_split_summary.dart';
@@ -88,10 +89,24 @@ class _BillTableHostBridgeState extends State<_BillTableHostBridge>
       listeners: [
         BlocListener<P2pHostCubit, P2pHostState>(
           listener: (context, p2pState) {
-            if (p2pState case P2pHostActive(:final snapshot)) {
-              context
-                  .read<BillSplitterCubit>()
-                  .applyRemoteBill(snapshot.bill);
+            final splitterCubit = context.read<BillSplitterCubit>();
+            switch (p2pState) {
+              case P2pHostStarting(:final inviteLink):
+                if (inviteLink != null) {
+                  splitterCubit.attachP2pCredentials(
+                    roomId: inviteLink.roomId,
+                    secretKey: inviteLink.secretKey,
+                  );
+                }
+              case P2pHostActive(:final snapshot):
+                splitterCubit
+                  ..attachP2pCredentials(
+                    roomId: snapshot.inviteLink.roomId,
+                    secretKey: snapshot.inviteLink.secretKey,
+                  )
+                  ..applyRemoteBill(snapshot.bill);
+              case P2pHostInactive() || P2pHostError():
+                break;
             }
           },
         ),
@@ -197,26 +212,10 @@ class _ActiveTableScaffold extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 6),
-          IconButton(
-            tooltip: bill.isLocked ? 'Desbloquear cuenta' : 'Bloquear cuenta',
-            style: IconButton.styleFrom(
-              backgroundColor:
-                  bill.isLocked ? colors.vermutSoft : colors.inset,
-              foregroundColor: bill.isLocked ? colors.vermut : colors.ink,
-              minimumSize: const Size(38, 38),
-              padding: EdgeInsets.zero,
-            ),
-            onPressed: () {
-              HapticFeedback.lightImpact();
-              cubit.toggleLock();
-            },
-            icon: Icon(
-              bill.isLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
-              size: 19,
-            ),
+          _TableTopBarMenu(
+            isLocked: bill.isLocked,
+            onToggleLock: cubit.toggleLock,
           ),
-          const SizedBox(width: 6),
-          const ThemeToggleButton(),
           const SizedBox(width: 10),
         ],
       ),
@@ -447,6 +446,107 @@ class _ActiveTableScaffold extends StatelessWidget {
 /// - **Green**: genuinely active (`relays > 0` or live WebRTC guests > 0).
 /// - **Yellow/Amber**: starting or reconnecting relays.
 /// - **Red**: inactive, offline (`0 relays & 0 guests`), or errored.
+class _TableTopBarMenu extends StatelessWidget {
+  const _TableTopBarMenu({
+    required this.isLocked,
+    required this.onToggleLock,
+  });
+
+  final bool isLocked;
+  final VoidCallback onToggleLock;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.amitasColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final themeCubit = context.read<ThemeModeCubit?>();
+
+    return PopupMenuButton<String>(
+      tooltip: 'Menú',
+      offset: const Offset(0, 46),
+      color: colors.card,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: colors.hairline),
+      ),
+      onSelected: (value) {
+        HapticFeedback.lightImpact();
+        if (value == 'lock') {
+          onToggleLock();
+        } else if (value == 'theme') {
+          themeCubit?.toggle(Theme.of(context).brightness);
+        }
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem<String>(
+          value: 'lock',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isLocked ? Icons.lock_open_rounded : Icons.lock_rounded,
+                size: 19,
+                color: isLocked ? colors.vermut : colors.ink,
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  isLocked ? 'Desbloquear cuenta' : 'Bloquear cuenta',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: colors.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (themeCubit != null)
+          PopupMenuItem<String>(
+            value: 'theme',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  isDark ? Icons.wb_sunny_rounded : Icons.nightlight_round,
+                  size: 19,
+                  color: colors.ink,
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    isDark ? 'Modo día' : 'Modo noche',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: colors.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: colors.inset,
+          shape: BoxShape.circle,
+        ),
+        alignment: Alignment.center,
+        child: Icon(
+          Icons.menu_rounded,
+          size: 20,
+          color: colors.ink,
+        ),
+      ),
+    );
+  }
+}
+
 class _LiveQrActionButton extends StatelessWidget {
   const _LiveQrActionButton({
     required this.state,

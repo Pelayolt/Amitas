@@ -82,6 +82,28 @@ final class BillSplitterCubit extends Cubit<BillSplitterState> {
     );
   }
 
+  /// Attaches stable P2P room credentials to the active bill so saving and
+  /// reloading it from offline history always reuses the same invite link.
+  void attachP2pCredentials({
+    required String roomId,
+    required String secretKey,
+  }) {
+    final current = _requireActive();
+    if (current == null) return;
+    if (current.bill.p2pRoomId == roomId &&
+        current.bill.p2pSecretKey == secretKey) {
+      return;
+    }
+    emit(
+      current.copyWith(
+        bill: current.bill.copyWith(
+          p2pRoomId: roomId,
+          p2pSecretKey: secretKey,
+        ),
+      ),
+    );
+  }
+
   /// Selects or deselects a diner for 1-thumb quick dish assignment.
   void selectParticipant(String? participantId) {
     final current = _requireActive();

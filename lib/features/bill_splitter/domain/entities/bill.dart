@@ -25,6 +25,8 @@ final class Bill {
     this.tipAfterDiscount = true,
     this.isLocked = false,
     this.receiptReportedTotal,
+    this.p2pRoomId,
+    this.p2pSecretKey,
   })  : items = List<BillItem>.unmodifiable(items),
         participants = List<Participant>.unmodifiable(participants),
         claims = List<ItemClaim>.unmodifiable(claims);
@@ -66,6 +68,13 @@ final class Bill {
   /// Optional printed "TOTAL" detected by OCR, useful to highlight parsing
   /// discrepancies against [itemsSubtotal].
   final Money? receiptReportedTotal;
+
+  /// Stable collaborative P2P room ID bound to this bill so closing and
+  /// reopening P2P always shares the exact same invite link.
+  final String? p2pRoomId;
+
+  /// Stable 256-bit Base64URL signaling secret key bound to this bill.
+  final String? p2pSecretKey;
 
   /// Sum of all [items] totals in exact cents.
   Money get itemsSubtotal {
@@ -138,6 +147,8 @@ final class Bill {
     bool? isLocked,
     Money? receiptReportedTotal,
     bool clearReceiptReportedTotal = false,
+    String? p2pRoomId,
+    String? p2pSecretKey,
   }) {
     return Bill(
       id: id ?? this.id,
@@ -154,6 +165,8 @@ final class Bill {
       receiptReportedTotal: clearReceiptReportedTotal
           ? null
           : (receiptReportedTotal ?? this.receiptReportedTotal),
+      p2pRoomId: p2pRoomId ?? this.p2pRoomId,
+      p2pSecretKey: p2pSecretKey ?? this.p2pSecretKey,
     );
   }
 
@@ -172,7 +185,9 @@ final class Bill {
         other.tip == tip &&
         other.tipAfterDiscount == tipAfterDiscount &&
         other.isLocked == isLocked &&
-        other.receiptReportedTotal == receiptReportedTotal;
+        other.receiptReportedTotal == receiptReportedTotal &&
+        other.p2pRoomId == p2pRoomId &&
+        other.p2pSecretKey == p2pSecretKey;
   }
 
   @override
@@ -189,6 +204,8 @@ final class Bill {
         tipAfterDiscount,
         isLocked,
         receiptReportedTotal,
+        p2pRoomId,
+        p2pSecretKey,
       );
 
   @override

@@ -6,6 +6,7 @@ import 'package:amitas/core/error/failure.dart';
 import 'package:amitas/core/money/money.dart';
 import 'package:amitas/core/result/result.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
+import 'package:amitas/features/bill_splitter/domain/entities/bill_item.dart';
 import 'package:amitas/features/history/domain/entities/saved_bill_entry.dart';
 import 'package:amitas/features/history/domain/repositories/bill_history_repository.dart';
 import 'package:amitas/features/summary_export/domain/repositories/share_repository.dart';
@@ -110,11 +111,36 @@ void main() {
       await tester.tap(find.text('Empezar'));
       await tester.pumpAndSettle();
 
-      // 1. Lands directly on receipt capture (no mode-choice modal).
+      // 1. Lands directly on clean receipt capture (no mode-choice modal,
+      // no demo buttons, no verbose hero copy, top-right hamburger menu).
+      expect(find.text('Foto al ticket y a repartir'), findsOneWidget);
+      expect(find.text('PROBAR AL INSTANTE'), findsNothing);
+      expect(find.text('Pulpería O Faro'), findsNothing);
+      expect(find.text('100 % OFFLINE · AL CÉNTIMO'), findsNothing);
+      expect(find.textContaining('Sin cuentas, sin nube'), findsNothing);
+      expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
+
+      // Verify hamburger menu groups History & Theme while user avatar stays
+      // visible in the top bar.
+      await tester.tap(find.byIcon(Icons.menu_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Historial offline'), findsOneWidget);
+      expect(find.text('Modo noche'), findsOneWidget);
+      // Dismiss popup menu.
+      await tester.tapAt(const Offset(20, 20));
+      await tester.pumpAndSettle();
+
+      // Verify advancing to "A mano" and pressing Back returns to main menu
+      // instead of exiting the app.
+      await tester.tap(find.text('A mano'));
+      await tester.pumpAndSettle();
+      expect(find.text('Repartir cuenta'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+      await tester.pumpAndSettle();
       expect(find.text('Foto al ticket y a repartir'), findsOneWidget);
 
-      // 2. Scan realistic Galician pulpería ticket via demo chip.
-      await tester.tap(find.text('Pulpería O Faro'));
+      // 2. Scan realistic Galician pulpería ticket via main camera button.
+      await tester.tap(find.text('Hacer foto al ticket'));
       await tester.pumpAndSettle();
 
       expect(find.text('PULPO A FEIRA'), findsOneWidget);
@@ -166,6 +192,56 @@ void main() {
       final saved = (await historyRepo.getHistory()).valueOrNull!;
       expect(saved, hasLength(1));
       expect(saved.single.grandTotal, const Money.fromCents(3960));
+    },
+  );
+
+  testWidgets(
+    'home screen has no infinite scroll and fits only visible recent bills '
+    'with Ver todo opening full HistoryPage',
+    (tester) async {
+      // Seed 10 saved bills into local history.
+      for (var i = 1; i <= 10; i++) {
+        final bill = Bill(
+          id: 'b_seed_$i',
+          title: 'Mesón #$i',
+          createdAt: DateTime.utc(2026, 12, 22, 20, i),
+          items: const [
+            BillItem(
+              id: 'i_1',
+              name: 'Tapa',
+              totalPrice: Money.fromCents(500),
+            ),
+          ],
+        );
+        await historyRepo.saveBill(
+          bill,
+          grandTotal: const Money.fromCents(500),
+        );
+      }
+
+      await tester.pumpWidget(const AmitasApp());
+      await tester.pumpAndSettle();
+
+      // Complete onboarding once.
+      await tester.enterText(find.byType(TextField), 'Pelayo');
+      await tester.tap(find.text('Empezar'));
+      await tester.pumpAndSettle();
+
+      // Home screen must NOT use a ListView (no infinite scroll).
+      expect(find.byType(ListView), findsNothing);
+      expect(find.text('CUENTAS RECIENTES'), findsOneWidget);
+      expect(find.text('Ver todo'), findsOneWidget);
+
+      // Only the rows that fit inside the available height are rendered
+      // (fewer than all 10 on the 800x600 test viewport, with 0 overflow).
+      expect(find.text('Mesón #1'), findsOneWidget);
+      expect(find.text('Mesón #10'), findsNothing);
+
+      // Tapping "Ver todo" opens full scrollable HistoryPage with all bills.
+      await tester.tap(find.text('Ver todo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Historial offline'), findsOneWidget);
+      expect(find.byType(ListView), findsOneWidget);
     },
   );
 }

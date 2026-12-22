@@ -178,5 +178,21 @@ void main() {
       find.text('Mesa colaborativa cerrada · Sigues en modo offline.'),
       findsOneWidget,
     );
+
+    // Reopening QR for the exact same bill reuses the identical room & key.
+    await tester.tap(find.byIcon(Icons.qr_code_2_rounded));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Mesa en directo'), findsOneWidget);
+    await tester.tap(find.text('Compartir enlace (WhatsApp)'));
+    await tester.pumpAndSettle();
+
+    final secondUrlMatch =
+        RegExp(r'https://[^\s]+').firstMatch(shareRepo.lastText!);
+    expect(secondUrlMatch, isNotNull);
+    final decodedAgain = sl<DecodeGuestInviteLinkUseCase>()(
+      secondUrlMatch!.group(0)!,
+    ).valueOrNull!;
+    expect(decodedAgain.roomId, decoded.roomId);
+    expect(decodedAgain.secretKey, decoded.secretKey);
   });
 }

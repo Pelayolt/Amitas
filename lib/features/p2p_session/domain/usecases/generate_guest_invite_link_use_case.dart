@@ -67,12 +67,16 @@ final class GenerateGuestInviteLinkUseCase {
     final compressedResult = _compressor.compress(jsonText);
 
     return compressedResult.flatMap((compressed) {
-      final resolvedRoom = (roomId != null && roomId.trim().isNotEmpty)
-          ? roomId.trim()
-          : _generateToken(9); // 12 Base64URL chars (~72 bits entropy)
-      final resolvedKey = (secretKey != null && secretKey.trim().isNotEmpty)
-          ? secretKey.trim()
-          : _generateToken(32); // 43 Base64URL chars (256-bit key)
+      final candidateRoom = roomId ?? bill.p2pRoomId;
+      final candidateKey = secretKey ?? bill.p2pSecretKey;
+      final resolvedRoom =
+          (candidateRoom != null && candidateRoom.trim().isNotEmpty)
+              ? candidateRoom.trim()
+              : _generateToken(9); // 12 Base64URL chars (~72 bits entropy)
+      final resolvedKey =
+          (candidateKey != null && candidateKey.trim().isNotEmpty)
+              ? candidateKey.trim()
+              : _generateToken(32); // 43 Base64URL chars (256-bit key)
 
       final fragment = 'room=${Uri.encodeQueryComponent(resolvedRoom)}'
           '&key=${Uri.encodeQueryComponent(resolvedKey)}'

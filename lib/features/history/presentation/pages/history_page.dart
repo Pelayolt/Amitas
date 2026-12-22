@@ -76,37 +76,35 @@ class HistoryPage extends StatelessWidget {
             HistoryLoaded(:final entries) => ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      color: colors.card,
+                  Material(
+                    color: colors.card,
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(22),
-                      border: Border.all(color: colors.hairline),
+                      side: BorderSide(color: colors.hairline),
                     ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(22),
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < entries.length; i++) ...[
-                            _HistoryEntryRow(
-                              entry: entries[i],
-                              onOpen: () => _openBill(context, entries[i].id),
-                              onDelete: () {
-                                HapticFeedback.lightImpact();
-                                context
-                                    .read<HistoryCubit>()
-                                    .deleteBill(entries[i].id);
-                              },
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < entries.length; i++) ...[
+                          _HistoryEntryRow(
+                            entry: entries[i],
+                            onOpen: () => _openBill(context, entries[i].id),
+                            onDelete: () {
+                              HapticFeedback.lightImpact();
+                              context
+                                  .read<HistoryCubit>()
+                                  .deleteBill(entries[i].id);
+                            },
+                          ),
+                          if (i < entries.length - 1)
+                            Divider(
+                              height: 1,
+                              indent: 68,
+                              endIndent: 16,
+                              color: colors.hairline,
                             ),
-                            if (i < entries.length - 1)
-                              Divider(
-                                height: 1,
-                                indent: 68,
-                                endIndent: 16,
-                                color: colors.hairline,
-                              ),
-                          ],
                         ],
-                      ),
+                      ],
                     ),
                   ),
                 ],

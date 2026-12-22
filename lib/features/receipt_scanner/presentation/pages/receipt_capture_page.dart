@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:amitas/core/di/service_locator.dart';
 import 'package:amitas/core/result/result.dart';
 import 'package:amitas/core/theme/amitas_widgets.dart';
 import 'package:amitas/core/theme/app_theme.dart';
+import 'package:amitas/core/theme/theme_mode_cubit.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_item.dart';
 import 'package:amitas/features/bill_splitter/presentation/cubit/bill_splitter_cubit.dart';
 import 'package:amitas/features/bill_splitter/presentation/pages/bill_table_page.dart';
@@ -11,7 +13,6 @@ import 'package:amitas/features/history/presentation/cubit/history_cubit.dart';
 import 'package:amitas/features/history/presentation/cubit/history_state.dart';
 import 'package:amitas/features/history/presentation/pages/history_page.dart';
 import 'package:amitas/features/receipt_scanner/data/datasources/receipt_image_picker.dart';
-import 'package:amitas/features/receipt_scanner/data/repositories/fake_ocr_repository.dart';
 import 'package:amitas/features/receipt_scanner/presentation/cubit/receipt_scanner_cubit.dart';
 import 'package:amitas/features/receipt_scanner/presentation/cubit/receipt_scanner_state.dart';
 import 'package:amitas/features/receipt_scanner/presentation/widgets/item_editor_sheet.dart';
@@ -23,7 +24,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 /// App landing screen implementing the instant offline-first flow with the
-/// **«Sobremesa Atlántica»** visual identity:
+/// **«Café & Crema»** visual identity:
 /// Branded Bento Hero -> Editable Receipt Review -> Tactile Table.
 class ReceiptCapturePage extends StatelessWidget {
   /// Creates a [ReceiptCapturePage].
@@ -35,82 +36,46 @@ class ReceiptCapturePage extends StatelessWidget {
 
     return BlocBuilder<ReceiptScannerCubit, ReceiptScannerState>(
       builder: (context, state) {
-        return Scaffold(
-          appBar: AppBar(
-            titleSpacing: 16,
-            title: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AmitasMark(),
-                SizedBox(width: 10),
-                Text('A Mitas'),
-              ],
-            ),
-            actions: [
-              if (state is ReceiptScannerLoaded &&
-                  state.sourceImagePath != null &&
-                  File(state.sourceImagePath!).existsSync()) ...[
-                IconButton(
-                  tooltip: 'Ver foto del ticket',
-                  style: IconButton.styleFrom(
-                    backgroundColor: colors.inset,
-                    foregroundColor: colors.ink,
-                    minimumSize: const Size(38, 38),
-                    padding: EdgeInsets.zero,
-                  ),
-                  onPressed: () => _showReceiptPhotoDialog(
-                    context,
-                    state.sourceImagePath!,
-                  ),
-                  icon: const Icon(Icons.image_search_rounded, size: 19),
-                ),
-                const SizedBox(width: 6),
-              ],
-              if (state is ReceiptScannerLoaded) ...[
-                IconButton(
-                  tooltip: 'Escanear otro ticket',
-                  style: IconButton.styleFrom(
-                    backgroundColor: colors.inset,
-                    foregroundColor: colors.ink,
-                    minimumSize: const Size(38, 38),
-                    padding: EdgeInsets.zero,
-                  ),
-                  onPressed: () => context.read<ReceiptScannerCubit>().reset(),
-                  icon: const Icon(Icons.document_scanner_outlined, size: 19),
-                ),
-                const SizedBox(width: 6),
-              ],
-              IconButton(
-                tooltip: 'Historial offline',
-                style: IconButton.styleFrom(
-                  backgroundColor: colors.inset,
-                  foregroundColor: colors.ink,
-                  minimumSize: const Size(38, 38),
-                  padding: EdgeInsets.zero,
-                ),
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const HistoryPage(),
+        final isHome = state is ReceiptScannerInitial;
+
+        return PopScope(
+          canPop: isHome,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && !isHome) {
+              context.read<ReceiptScannerCubit>().reset();
+            }
+          },
+          child: Scaffold(
+            appBar: AppBar(
+              titleSpacing: isHome ? 16 : 4,
+              leading: isHome
+                  ? null
+                  : IconButton(
+                      tooltip: 'Volver al inicio',
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        context.read<ReceiptScannerCubit>().reset();
+                      },
+                      icon: const Icon(Icons.arrow_back_rounded),
                     ),
-                  );
-                },
-                icon: const Icon(Icons.history_rounded, size: 20),
+              title: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AmitasMark(),
+                  SizedBox(width: 10),
+                  Text('A Mitas'),
+                ],
               ),
-              const SizedBox(width: 6),
-              const ThemeToggleButton(),
-              BlocBuilder<UserProfileCubit, UserProfileState>(
-                builder: (context, profileState) {
-                  if (profileState is! UserProfileReady) {
-                    return const SizedBox.shrink();
-                  }
-                  final profile = profileState.profile;
-                  final avatarColor =
-                      AppTheme.avatarColorFor(profile.colorIndex);
-                  return Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Tooltip(
+              actions: [
+                BlocBuilder<UserProfileCubit, UserProfileState>(
+                  builder: (context, profileState) {
+                    if (profileState is! UserProfileReady) {
+                      return const SizedBox.shrink();
+                    }
+                    final profile = profileState.profile;
+                    final avatarColor =
+                        AppTheme.avatarColorFor(profile.colorIndex);
+                    return Tooltip(
                       message: 'Tu perfil (${profile.name})',
                       child: GestureDetector(
                         onTap: () {
@@ -141,100 +106,262 @@ class ReceiptCapturePage extends StatelessWidget {
                           ),
                         ),
                       ),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(width: 12),
-            ],
-          ),
-          body: SafeArea(
-            child: switch (state) {
-              ReceiptScannerInitial() => const _InitialCaptureView(),
-              ReceiptScannerScanning(:final statusMessage) => Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const AmitasMark(size: 64),
-                        const SizedBox(height: 22),
-                        SizedBox(
-                          width: 28,
-                          height: 28,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.8,
-                            color: colors.vermut,
+                    );
+                  },
+                ),
+                const SizedBox(width: 8),
+                _HomeHamburgerMenu(scannerState: state),
+                const SizedBox(width: 12),
+              ],
+            ),
+            body: SafeArea(
+              child: switch (state) {
+                ReceiptScannerInitial() => const _InitialCaptureView(),
+                ReceiptScannerScanning(:final statusMessage) => Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const AmitasMark(size: 64),
+                          const SizedBox(height: 22),
+                          SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.8,
+                              color: colors.vermut,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          statusMessage,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                      ],
+                          const SizedBox(height: 16),
+                          Text(
+                            statusMessage,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ReceiptScannerError(:final failure) => Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(22),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            CircleAvatar(
-                              radius: 28,
-                              backgroundColor:
-                                  Theme.of(context).colorScheme.errorContainer,
-                              child: Icon(
-                                Icons.error_outline_rounded,
-                                size: 30,
-                                color: Theme.of(context).colorScheme.error,
+                ReceiptScannerError(:final failure) => Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(22),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              CircleAvatar(
+                                radius: 28,
+                                backgroundColor: Theme.of(context)
+                                    .colorScheme
+                                    .errorContainer,
+                                child: Icon(
+                                  Icons.error_outline_rounded,
+                                  size: 30,
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 14),
-                            Text(
-                              failure.message,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                            const SizedBox(height: 20),
-                            FilledButton.icon(
-                              onPressed: () =>
-                                  context.read<ReceiptScannerCubit>().reset(),
-                              icon: const Icon(Icons.refresh_rounded),
-                              label: const Text('Volver a intentar'),
-                            ),
-                            const SizedBox(height: 10),
-                            OutlinedButton.icon(
-                              onPressed: () => context
-                                  .read<ReceiptScannerCubit>()
-                                  .startManualReceipt(),
-                              icon: const Icon(Icons.edit_note_rounded),
-                              label: const Text('Introducir platos a mano'),
-                            ),
-                          ],
+                              const SizedBox(height: 14),
+                              Text(
+                                failure.message,
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: 20),
+                              FilledButton.icon(
+                                onPressed: () =>
+                                    context.read<ReceiptScannerCubit>().reset(),
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: const Text('Volver a intentar'),
+                              ),
+                              const SizedBox(height: 10),
+                              OutlinedButton.icon(
+                                onPressed: () => context
+                                    .read<ReceiptScannerCubit>()
+                                    .startManualReceipt(),
+                                icon: const Icon(Icons.edit_note_rounded),
+                                label: const Text('Introducir platos a mano'),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ReceiptScannerLoaded() => _EditableReceiptView(state: state),
-            },
+                ReceiptScannerLoaded() => _EditableReceiptView(state: state),
+              },
+            ),
           ),
         );
       },
+    );
+  }
+}
+
+class _HomeHamburgerMenu extends StatelessWidget {
+  const _HomeHamburgerMenu({required this.scannerState});
+
+  final ReceiptScannerState scannerState;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.amitasColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final themeCubit = context.read<ThemeModeCubit?>();
+    final loaded = scannerState is ReceiptScannerLoaded
+        ? scannerState as ReceiptScannerLoaded
+        : null;
+    final hasReceiptPhoto = loaded?.sourceImagePath != null &&
+        File(loaded!.sourceImagePath!).existsSync();
+
+    return PopupMenuButton<String>(
+      tooltip: 'Menú',
+      offset: const Offset(0, 46),
+      color: colors.card,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: colors.hairline),
+      ),
+      onSelected: (value) async {
+        unawaited(HapticFeedback.lightImpact());
+        switch (value) {
+          case 'photo':
+            if (loaded?.sourceImagePath != null) {
+              _showReceiptPhotoDialog(context, loaded!.sourceImagePath!);
+            }
+          case 'rescan':
+            context.read<ReceiptScannerCubit>().reset();
+          case 'history':
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const HistoryPage(),
+              ),
+            );
+            if (context.mounted) {
+              unawaited(context.read<HistoryCubit>().loadHistory());
+            }
+          case 'theme':
+            themeCubit?.toggle(Theme.of(context).brightness);
+        }
+      },
+      itemBuilder: (_) => [
+        if (hasReceiptPhoto)
+          PopupMenuItem<String>(
+            value: 'photo',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.image_search_rounded, size: 19, color: colors.ink),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    'Ver foto del ticket',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: colors.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (loaded != null)
+          PopupMenuItem<String>(
+            value: 'rescan',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.document_scanner_outlined,
+                  size: 19,
+                  color: colors.ink,
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    'Escanear otro ticket',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: colors.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (loaded != null) const PopupMenuDivider(height: 8),
+        PopupMenuItem<String>(
+          value: 'history',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.history_rounded, size: 19, color: colors.ink),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  'Historial offline',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: colors.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (themeCubit != null)
+          PopupMenuItem<String>(
+            value: 'theme',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  isDark ? Icons.wb_sunny_rounded : Icons.nightlight_round,
+                  size: 19,
+                  color: colors.ink,
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    isDark ? 'Modo día' : 'Modo noche',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: colors.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: colors.inset,
+          shape: BoxShape.circle,
+        ),
+        alignment: Alignment.center,
+        child: Icon(
+          Icons.menu_rounded,
+          size: 20,
+          color: colors.ink,
+        ),
+      ),
     );
   }
 }
@@ -248,208 +375,132 @@ class _InitialCaptureView extends StatelessWidget {
     final colors = context.amitasColors;
     final cubit = context.read<ReceiptScannerCubit>();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-      children: [
-        // Iconic Hero Bento Card with subtle viewfinder corners
-        Container(
-          decoration: BoxDecoration(
-            color: colors.heroSurface,
-            borderRadius: BorderRadius.circular(28),
-            border: Theme.of(context).brightness == Brightness.dark
-                ? Border.all(color: colors.hairline)
-                : null,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withAlpha(32),
-                blurRadius: 24,
-                offset: const Offset(0, 10),
-              ),
-            ],
-          ),
-          child: CustomPaint(
-            painter: ViewfinderCornerPainter(
-              color: colors.heroOnSurface.withAlpha(55),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Clean Hero Bento Card with viewfinder corners
+          Container(
+            decoration: BoxDecoration(
+              color: colors.heroSurface,
+              borderRadius: BorderRadius.circular(28),
+              border: Theme.of(context).brightness == Brightness.dark
+                  ? Border.all(color: colors.hairline)
+                  : null,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withAlpha(32),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+              ],
             ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 24, 22, 22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.heroOnSurface.withAlpha(22),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.bolt_rounded,
-                              size: 14,
-                              color: colors.accentOnDark,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              '100 % OFFLINE · AL CÉNTIMO',
-                              style: TextStyle(
-                                color: colors.heroOnSurface.withAlpha(225),
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.9,
-                              ),
-                            ),
-                          ],
-                        ),
+            child: CustomPaint(
+              painter: ViewfinderCornerPainter(
+                color: colors.heroOnSurface.withAlpha(55),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(22, 24, 22, 22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Foto al ticket y a repartir',
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        color: colors.heroOnSurface,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 25,
+                        height: 1.15,
+                        letterSpacing: -0.7,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Foto al ticket y a repartir',
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      color: colors.heroOnSurface,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 26,
-                      height: 1.15,
-                      letterSpacing: -0.7,
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Sin cuentas, sin nube ni esperas. Escanea el ticket en tu '
-                    'móvil y reparte en segundos.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colors.heroOnSurface.withAlpha(185),
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  Material(
-                    color: colors.accentOnDark,
-                    borderRadius: BorderRadius.circular(22),
-                    child: InkWell(
+                    const SizedBox(height: 18),
+                    Material(
+                      color: colors.accentOnDark,
                       borderRadius: BorderRadius.circular(22),
-                      onTap: () {
-                        HapticFeedback.mediumImpact();
-                        cubit.scanFromOrigin(ReceiptImageOrigin.camera);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 17,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(7),
-                              decoration: BoxDecoration(
-                                color: colors.onAccentOnDark.withAlpha(24),
-                                shape: BoxShape.circle,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(22),
+                        onTap: () {
+                          HapticFeedback.mediumImpact();
+                          cubit.scanFromOrigin(ReceiptImageOrigin.camera);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 16,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(7),
+                                decoration: BoxDecoration(
+                                  color: colors.onAccentOnDark.withAlpha(24),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  Icons.camera_alt_rounded,
+                                  size: 20,
+                                  color: colors.onAccentOnDark,
+                                ),
                               ),
-                              child: Icon(
-                                Icons.camera_alt_rounded,
-                                size: 20,
-                                color: colors.onAccentOnDark,
+                              const SizedBox(width: 12),
+                              Text(
+                                'Hacer foto al ticket',
+                                style: TextStyle(
+                                  color: colors.onAccentOnDark,
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.2,
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Text(
-                              'Hacer foto al ticket',
-                              style: TextStyle(
-                                color: colors.onAccentOnDark,
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.2,
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        // Two tactile Bento secondary action tiles
-        Row(
-          children: [
-            Expanded(
-              child: _BentoActionTile(
-                icon: Icons.photo_library_rounded,
-                label: 'Galería',
-                subtitle: 'Elegir foto',
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  cubit.scanFromOrigin(ReceiptImageOrigin.gallery);
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _BentoActionTile(
-                icon: Icons.edit_note_rounded,
-                label: 'A mano',
-                subtitle: 'Sin foto',
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  cubit.startManualReceipt();
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 24),
-        Text(
-          'PROBAR AL INSTANTE',
-          style: TextStyle(
-            color: colors.inkMuted,
-            fontSize: 11.5,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.9,
-          ),
-        ),
-        const SizedBox(height: 10),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
+          const SizedBox(height: 12),
+          // Two tactile Bento secondary action tiles
+          Row(
             children: [
-              _DemoPillButton(
-                icon: Icons.restaurant_rounded,
-                label: 'Pulpería O Faro',
-                onTap: () =>
-                    cubit.scanDemoPreset(FakeReceiptPreset.galicianPulperia),
+              Expanded(
+                child: _BentoActionTile(
+                  icon: Icons.photo_library_rounded,
+                  label: 'Galería',
+                  subtitle: 'Elegir foto',
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    cubit.scanFromOrigin(ReceiptImageOrigin.gallery);
+                  },
+                ),
               ),
-              const SizedBox(width: 8),
-              _DemoPillButton(
-                icon: Icons.local_offer_outlined,
-                label: 'Brasería (-10 %)',
-                onTap: () =>
-                    cubit.scanDemoPreset(FakeReceiptPreset.tpvWithDiscount),
-              ),
-              const SizedBox(width: 8),
-              _DemoPillButton(
-                icon: Icons.shopping_basket_outlined,
-                label: 'Supermercado',
-                onTap: () =>
-                    cubit.scanDemoPreset(FakeReceiptPreset.supermarketTicket),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _BentoActionTile(
+                  icon: Icons.edit_note_rounded,
+                  label: 'A mano',
+                  subtitle: 'Sin foto',
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    cubit.startManualReceipt();
+                  },
+                ),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 24),
-        const _RecentHistoryPreview(),
-      ],
+          const SizedBox(height: 18),
+          // Recent bills fill only the remaining viewport space (no scrolling).
+          const Expanded(
+            child: _RecentHistoryPreview(),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -525,68 +576,62 @@ class _BentoActionTile extends StatelessWidget {
   }
 }
 
-class _DemoPillButton extends StatelessWidget {
-  const _DemoPillButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.amitasColors;
-    return Material(
-      color: colors.card,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onTap();
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: colors.hairline),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 16, color: colors.vermut),
-              const SizedBox(width: 7),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: colors.ink,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _RecentHistoryPreview extends StatelessWidget {
   const _RecentHistoryPreview();
+
+  static const double _rowHeight = 64;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.amitasColors;
     return BlocBuilder<HistoryCubit, HistoryState>(
       builder: (context, state) {
-        if (state is! HistoryLoaded || state.entries.isEmpty) {
+        if (state is! HistoryLoaded) {
           return const SizedBox.shrink();
         }
-        final recent = state.entries.take(3).toList(growable: false);
+        final entries = state.entries;
+        if (entries.isEmpty) {
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxHeight < 96) {
+                return const SizedBox.shrink();
+              }
+              return Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: colors.card,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: colors.hairline),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 16,
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.receipt_long_rounded,
+                      size: 28,
+                      color: colors.inkMuted.withAlpha(150),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Aquí aparecerán tus cuentas recientes',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: colors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        }
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -603,85 +648,144 @@ class _RecentHistoryPreview extends StatelessWidget {
                   ),
                 ),
                 TextButton(
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const HistoryPage(),
-                      ),
-                    );
-                  },
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                  ),
+                  onPressed: () => _openFullHistory(context),
                   child: const Text('Ver todo'),
                 ),
               ],
             ),
-            const SizedBox(height: 4),
-            // WhatsApp-style grouped list container
-            Container(
-              decoration: BoxDecoration(
-                color: colors.card,
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: colors.hairline),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
-                child: Column(
-                  children: [
-                    for (var i = 0; i < recent.length; i++) ...[
-                      ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 4,
-                        ),
-                        leading: CircleAvatar(
-                          radius: 19,
-                          backgroundColor: colors.inset,
-                          child: Icon(
-                            Icons.receipt_long_rounded,
-                            size: 18,
-                            color: colors.vermut,
-                          ),
-                        ),
-                        title: Text(
-                          recent[i].title,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: colors.ink,
-                          ),
-                        ),
-                        subtitle: Text(
-                          '${recent[i].itemCount} art. · '
-                          '${recent[i].participantCount} comensales',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: colors.inkMuted,
-                          ),
-                        ),
-                        trailing: Text(
-                          recent[i].grandTotal.format(),
-                          style: AppTheme.tabularPriceStyle(
-                            const TextStyle(fontSize: 15.5),
-                            fontWeight: FontWeight.w800,
-                            color: colors.ink,
-                          ),
-                        ),
-                        onTap: () => _reopenSavedBill(context, recent[i].id),
+            const SizedBox(height: 6),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Fit only complete rows inside the available viewport height
+                  // so the home screen never scrolls or overflows.
+                  final fitCount =
+                      ((constraints.maxHeight - 1) ~/ (_rowHeight + 1))
+                          .clamp(0, entries.length);
+                  if (fitCount == 0) {
+                    return const SizedBox.shrink();
+                  }
+                  final visible =
+                      entries.take(fitCount).toList(growable: false);
+                  return Align(
+                    alignment: Alignment.topCenter,
+                    child: Material(
+                      color: colors.card,
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        side: BorderSide(color: colors.hairline),
                       ),
-                      if (i < recent.length - 1)
-                        Divider(
-                          height: 1,
-                          indent: 68,
-                          endIndent: 16,
-                          color: colors.hairline,
-                        ),
-                    ],
-                  ],
-                ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < visible.length; i++) ...[
+                            SizedBox(
+                              height: _rowHeight,
+                              child: InkWell(
+                                onTap: () =>
+                                    _reopenSavedBill(context, visible[i].id),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 19,
+                                        backgroundColor: colors.inset,
+                                        child: Icon(
+                                          Icons.receipt_long_rounded,
+                                          size: 18,
+                                          color: colors.vermut,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              visible[i].title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 14.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: colors.ink,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '${visible[i].itemCount} art.'
+                                              ' · '
+                                              '${visible[i].participantCount}'
+                                              ' comensales',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: colors.inkMuted,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        visible[i].grandTotal.format(),
+                                        style: AppTheme.tabularPriceStyle(
+                                          const TextStyle(fontSize: 15),
+                                          fontWeight: FontWeight.w800,
+                                          color: colors.ink,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (i < visible.length - 1)
+                              Divider(
+                                height: 1,
+                                indent: 64,
+                                endIndent: 14,
+                                color: colors.hairline,
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ],
         );
       },
     );
+  }
+
+  Future<void> _openFullHistory(BuildContext context) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const HistoryPage(),
+      ),
+    );
+    if (context.mounted) {
+      unawaited(context.read<HistoryCubit>().loadHistory());
+    }
   }
 
   Future<void> _reopenSavedBill(BuildContext context, String billId) async {
@@ -696,6 +800,9 @@ class _RecentHistoryPreview extends StatelessWidget {
           ),
         ),
       );
+      if (context.mounted) {
+        unawaited(context.read<HistoryCubit>().loadHistory());
+      }
     }
   }
 }
@@ -950,11 +1057,19 @@ class _EditableReceiptView extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colors.accentOnDark,
+                      foregroundColor: colors.onAccentOnDark,
+                      disabledBackgroundColor:
+                          colors.dockOnSurface.withAlpha(32),
+                      disabledForegroundColor:
+                          colors.dockOnSurface.withAlpha(110),
+                    ),
                     onPressed: state.items.isEmpty
                         ? null
                         : () {
-                            HapticFeedback.mediumImpact();
-                            _proceedToTable(context, state);
+                            unawaited(HapticFeedback.mediumImpact());
+                            unawaited(_proceedToTable(context, state));
                           },
                     icon: const Icon(Icons.arrow_forward_rounded, size: 19),
                     label: const Text('Repartir cuenta'),
@@ -1019,10 +1134,10 @@ class _EditableReceiptView extends StatelessWidget {
     }
   }
 
-  void _proceedToTable(
+  Future<void> _proceedToTable(
     BuildContext context,
     ReceiptScannerLoaded loaded,
-  ) {
+  ) async {
     final now = DateTime.now().toUtc();
     final profile = context.read<UserProfileCubit?>()?.currentProfile;
     var bill = loaded.toBill(
@@ -1033,7 +1148,7 @@ class _EditableReceiptView extends StatelessWidget {
       bill = bill.copyWith(participants: [profile.toHostParticipant()]);
     }
 
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => BlocProvider<BillSplitterCubit>(
           create: (_) => sl<BillSplitterCubit>()..loadBill(bill),
@@ -1041,6 +1156,9 @@ class _EditableReceiptView extends StatelessWidget {
         ),
       ),
     );
+    if (context.mounted) {
+      unawaited(context.read<HistoryCubit>().loadHistory());
+    }
   }
 }
 

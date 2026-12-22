@@ -25,6 +25,10 @@ Future<void> showInviteTableQrSheet(
   P2pHostCubit? p2pHostCubit,
 }) {
   final hostLink = p2pHostCubit?.currentInviteLink;
+  final cachedCreds = p2pHostCubit?.credentialsForBill(bill.id);
+  final roomId = hostLink?.roomId ?? cachedCreds?.roomId ?? bill.p2pRoomId;
+  final secretKey =
+      hostLink?.secretKey ?? cachedCreds?.secretKey ?? bill.p2pSecretKey;
 
   return showModalBottomSheet<void>(
     context: context,
@@ -36,8 +40,8 @@ Future<void> showInviteTableQrSheet(
         ..generateForBill(
           bill,
           baseUrl: p2pHostCubit?.baseUrl,
-          roomId: hostLink?.roomId,
-          secretKey: hostLink?.secretKey,
+          roomId: roomId,
+          secretKey: secretKey,
         ),
       child: _InviteTableQrSheetBody(
         bill: bill,
