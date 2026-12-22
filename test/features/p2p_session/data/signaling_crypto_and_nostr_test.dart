@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:amitas/features/p2p_session/data/crypto/aes_gcm_signaling_crypto.dart';
 import 'package:amitas/features/p2p_session/data/crypto/nostr_bip340_signer.dart';
+import 'package:amitas/features/p2p_session/data/signaling/nostr_relay_signaling_client.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -188,6 +190,81 @@ console.log(JSON.stringify({
         jsonDecode(decryptedFromJs.valueOrNull!),
         {'s': 'OFFER', 'peerId': 'g_js', 'sdp': 'v=0 offer'},
       );
+    });
+  });
+
+  group('NostrRelaySignalingClient teardown resilience', () {
+    test(
+        'disconnects cleanly across multiple live relays and a stalled socket '
+        'without ConcurrentModificationError or hanging', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final openSockets = <WebSocket>[];
+      final serverSub = server.listen((request) async {
+        final ws = await WebSocketTransformer.upgrade(request);
+        openSockets.add(ws);
+        ws.listen((_) {});
+      });
+
+      // Stalled TCP listener that accepts connections but never answers the
+      // WebSocket upgrade handshake (simulates an unresponsive Nostr relay).
+      final stalledServer = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final stalledSockets = <Socket>[];
+      final stalledSub = stalledServer.listen(stalledSockets.add);
+
+      final client = NostrRelaySignalingClient(
+        crypto: crypto,
+        signer: signer,
+        relayUrls: [
+          'ws://127.0.0.1:${server.port}/r1',
+          'ws://127.0.0.1:${server.port}/r2',
+          'ws://127.0.0.1:${server.port}/r3',
+          'ws://127.0.0.1:${stalledServer.port}/stalled',
+        ],
+      );
+
+      final relayCounts = <int>[];
+      final countSub = client.connectedRelayCountStream.listen(relayCounts.add);
+
+      try {
+        final key256 = base64UrlEncode(List<int>.generate(32, (i) => i + 7))
+            .replaceAll('=', '');
+        await client.connect(
+          roomId: 'room_teardown',
+          secretKeyBase64Url: key256,
+        );
+
+        // Give all 3 healthy loopback relays a moment to finish handshake.
+        for (var i = 0; i < 20 && client.connectedRelayCount < 3; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        expect(client.connectedRelayCount, 3);
+
+        // Regression: previously iterating _allChannels.values while onDone
+        // removed entries threw ConcurrentModificationError and stalled close!
+        final watch = Stopwatch()..start();
+        await client.disconnect();
+        watch.stop();
+
+        expect(client.connectedRelayCount, 0);
+        expect(relayCounts.last, 0);
+        expect(watch.elapsedMilliseconds, lessThan(2000));
+      } finally {
+        await countSub.cancel();
+        await client.dispose();
+        await serverSub.cancel();
+        for (final ws in openSockets) {
+          await ws.close();
+        }
+        await server.close(force: true);
+        await stalledSub.cancel();
+        for (final s in stalledSockets) {
+          s.destroy();
+        }
+        await stalledServer.close();
+      }
     });
   });
 }

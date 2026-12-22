@@ -163,5 +163,20 @@ void main() {
     expect(find.textContaining('Mesa en directo'), findsOneWidget);
     expect(find.text('Ver QR'), findsNothing);
     expect(find.textContaining('relays'), findsNothing);
+
+    // Tapping "Cerrar mesa colaborativa" closes the modal and immediately
+    // flips the AppBar QR indicator back to inactive (red).
+    await tester.tap(find.byTooltip('Cerrar mesa colaborativa'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Invitar a la mesa'), findsNothing);
+    expect(
+      find.byTooltip('Mesa P2P inactiva · Toca para abrir QR e invitar'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Mesa colaborativa cerrada · Sigues en modo offline.'),
+      findsOneWidget,
+    );
   });
 }

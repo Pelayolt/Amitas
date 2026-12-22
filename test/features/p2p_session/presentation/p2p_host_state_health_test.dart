@@ -1,11 +1,90 @@
+import 'dart:async';
+
 import 'package:amitas/core/error/failure.dart';
 import 'package:amitas/core/money/money.dart';
+import 'package:amitas/core/result/result.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill.dart';
 import 'package:amitas/features/bill_splitter/domain/entities/bill_item.dart';
+import 'package:amitas/features/history/domain/entities/saved_bill_entry.dart';
+import 'package:amitas/features/history/domain/repositories/bill_history_repository.dart';
+import 'package:amitas/features/history/domain/usecases/save_bill_use_case.dart';
+import 'package:amitas/features/p2p_session/data/codecs/gzip_base64url_payload_compressor.dart';
 import 'package:amitas/features/p2p_session/domain/entities/guest_invite_link.dart';
 import 'package:amitas/features/p2p_session/domain/repositories/p2p_host_session_repository.dart';
+import 'package:amitas/features/p2p_session/domain/usecases/generate_guest_invite_link_use_case.dart';
+import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_cubit.dart';
 import 'package:amitas/features/p2p_session/presentation/cubit/p2p_host_state.dart';
 import 'package:test/test.dart';
+
+final class _NoopHistoryRepo implements BillHistoryRepository {
+  @override
+  Future<Result<void, Failure>> deleteBill(String billId) async =>
+      const Success(null);
+
+  @override
+  Future<Result<List<SavedBillEntry>, Failure>> getHistory() async =>
+      const Success([]);
+
+  @override
+  Future<Result<Bill?, Failure>> loadBillById(String billId) async =>
+      const Success(null);
+
+  @override
+  Future<Result<void, Failure>> saveBill(
+    Bill bill, {
+    required Money grandTotal,
+  }) async =>
+      const Success(null);
+}
+
+final class _ControllableP2pHostRepo implements P2pHostSessionRepository {
+  final _snapshots = StreamController<P2pHostSessionSnapshot>.broadcast();
+  Completer<Result<P2pHostSessionSnapshot, Failure>>? startCompleter;
+  Completer<void>? stopCompleter;
+  bool throwOnStop = false;
+  int startCalls = 0;
+  int stopCalls = 0;
+
+  @override
+  Stream<P2pHostSessionSnapshot> get snapshots => _snapshots.stream;
+
+  @override
+  Future<Result<P2pHostSessionSnapshot, Failure>> startHosting({
+    required GuestInviteLink inviteLink,
+    required Bill initialBill,
+  }) {
+    startCalls += 1;
+    if (startCompleter != null) return startCompleter!.future;
+    final snap = P2pHostSessionSnapshot(
+      inviteLink: inviteLink,
+      bill: initialBill,
+      connectedPublicIds: const {},
+      connectedRelayCount: 3,
+    );
+    _snapshots.add(snap);
+    return Future.value(Success(snap));
+  }
+
+  @override
+  Future<Result<void, Failure>> syncHostBill(Bill updatedBill) async =>
+      const Success(null);
+
+  @override
+  Future<Result<void, Failure>> resumeHosting() async => const Success(null);
+
+  @override
+  Future<void> stopHosting() async {
+    stopCalls += 1;
+    if (throwOnStop) {
+      throw StateError('Simulated socket teardown error');
+    }
+    if (stopCompleter != null) {
+      await stopCompleter!.future;
+    }
+  }
+
+  Future<void> dispose() => _snapshots.close();
+}
 
 void main() {
   final sampleBill = Bill(
@@ -93,6 +172,97 @@ void main() {
         baseUrl: 'https://example.com',
       );
       expect(directGuestEvenIfRelaysClosed.healthStatus, P2pHealthStatus.live);
+    });
+  });
+
+  group('P2pHostCubit.stopSession immediate red transition & race guard', () {
+    test(
+        'emits P2pHostInactive (red) immediately even if stopHosting stalls '
+        'or throws', () async {
+      final repo = _ControllableP2pHostRepo();
+      final cubit = P2pHostCubit(
+        sessionRepository: repo,
+        generateInviteLink: GenerateGuestInviteLinkUseCase(
+          compressor: GzipBase64UrlPayloadCompressor(),
+        ),
+        saveBill: SaveBillUseCase(repository: _NoopHistoryRepo()),
+      );
+
+      await cubit.startSession(bill: sampleBill);
+      expect(cubit.state.healthStatus, P2pHealthStatus.live);
+
+      // Simulate a slow/hanging socket close.
+      repo.stopCompleter = Completer<void>();
+      final stopFuture = cubit.stopSession();
+
+      // Must ALREADY be inactive (red) synchronously before teardown ends!
+      expect(cubit.state, isA<P2pHostInactive>());
+      expect(cubit.state.healthStatus, P2pHealthStatus.inactive);
+
+      repo.stopCompleter!.complete();
+      await stopFuture;
+      expect(cubit.state, isA<P2pHostInactive>());
+
+      // Even if stopHosting throws, cubit still reaches inactive cleanly.
+      repo
+        ..stopCompleter = null
+        ..throwOnStop = true;
+      await cubit.startSession(bill: sampleBill);
+      expect(cubit.state.healthStatus, P2pHealthStatus.live);
+
+      await cubit.stopSession();
+      expect(cubit.state, isA<P2pHostInactive>());
+      expect(cubit.state.healthStatus, P2pHealthStatus.inactive);
+
+      await cubit.close();
+      await repo.dispose();
+    });
+
+    test(
+        'stopping while startSession is still awaiting relays prevents late '
+        'green resurrection', () async {
+      final repo = _ControllableP2pHostRepo();
+      final startCompleter =
+          Completer<Result<P2pHostSessionSnapshot, Failure>>();
+      repo.startCompleter = startCompleter;
+
+      final cubit = P2pHostCubit(
+        sessionRepository: repo,
+        generateInviteLink: GenerateGuestInviteLinkUseCase(
+          compressor: GzipBase64UrlPayloadCompressor(),
+        ),
+        saveBill: SaveBillUseCase(repository: _NoopHistoryRepo()),
+      );
+
+      final startFuture = cubit.startSession(bill: sampleBill);
+      expect(cubit.state.healthStatus, P2pHealthStatus.connecting);
+      // Let startSession advance past _pendingStop into startHosting().
+      await Future<void>.delayed(Duration.zero);
+      expect(repo.startCalls, 1);
+
+      // User cancels while relays are still connecting.
+      await cubit.stopSession();
+      expect(cubit.state, isA<P2pHostInactive>());
+
+      // Late startHosting resolves afterwards — must NOT flip back to green!
+      startCompleter.complete(
+        Success(
+          P2pHostSessionSnapshot(
+            inviteLink: sampleLink,
+            bill: sampleBill,
+            connectedPublicIds: const {},
+            connectedRelayCount: 4,
+          ),
+        ),
+      );
+      await startFuture;
+
+      expect(cubit.state, isA<P2pHostInactive>());
+      expect(cubit.state.healthStatus, P2pHealthStatus.inactive);
+      expect(repo.stopCalls, greaterThanOrEqualTo(2));
+
+      await cubit.close();
+      await repo.dispose();
     });
   });
 }

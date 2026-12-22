@@ -269,13 +269,25 @@ class _InviteTableQrSheetBody extends StatelessWidget {
                       return _EmbeddedP2pStatusCard(
                         hostState: hostState,
                         onReconnect: () {
-                          HapticFeedback.lightImpact();
-                          p2pHostCubit!.handleAppResumed(bill);
+                          unawaited(HapticFeedback.lightImpact());
+                          unawaited(p2pHostCubit!.handleAppResumed(bill));
                         },
                         onStop: () {
-                          HapticFeedback.mediumImpact();
-                          p2pHostCubit!.stopSession();
+                          unawaited(HapticFeedback.mediumImpact());
+                          unawaited(p2pHostCubit!.stopSession());
+                          final messenger = ScaffoldMessenger.maybeOf(context);
                           Navigator.of(context).pop();
+                          messenger
+                            ?..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Mesa colaborativa cerrada · '
+                                  'Sigues en modo offline.',
+                                ),
+                                duration: Duration(seconds: 2),
+                              ),
+                            );
                         },
                       );
                     },
@@ -329,7 +341,7 @@ class _EmbeddedP2pStatusCard extends StatelessWidget {
     return switch (hostState) {
       P2pHostInactive() => const SizedBox.shrink(),
       P2pHostStarting() => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
           decoration: BoxDecoration(
             color: colors.pendingSoft,
             borderRadius: BorderRadius.circular(18),
@@ -354,6 +366,15 @@ class _EmbeddedP2pStatusCard extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                     color: colors.pending,
                   ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Cerrar mesa colaborativa',
+                onPressed: onStop,
+                icon: Icon(
+                  Icons.power_settings_new_rounded,
+                  size: 20,
+                  color: colors.vermut,
                 ),
               ),
             ],

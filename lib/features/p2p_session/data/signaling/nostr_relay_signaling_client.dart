@@ -173,33 +173,45 @@ final class NostrRelaySignalingClient {
       try {
         entry.value.sink.add(frame);
       } on Object {
-        _dropRelay(entry.key);
+        _dropRelay(entry.key, channel: entry.value);
       }
     }
   }
 
   /// Disconnects from all Nostr relays and clears active subscriptions.
+  ///
+  /// Detaches local collections and notifies `connectedRelayCount == 0`
+  /// immediately before closing sockets in parallel with a bounded timeout so
+  /// an unresponsive relay or `onDone` callback can never hang teardown or
+  /// trigger a `ConcurrentModificationError`.
   Future<void> disconnect() async {
     _connectGeneration += 1;
     final subId = _subscriptionId;
-    for (final channel in _allChannels.values) {
-      try {
-        if (subId != null) {
-          channel.sink.add(jsonEncode(['CLOSE', subId]));
-        }
-        await channel.sink.close();
-      } on Object {
-        // Ignore already-closed relay sockets.
-      }
-    }
+
+    final channelsToClose = _allChannels.values.toList(growable: false);
+    final subsToCancel = List<StreamSubscription<dynamic>>.of(_subscriptions);
     _readyChannels.clear();
     _allChannels.clear();
-    _recentOutbox.clear();
-    for (final sub in _subscriptions) {
-      await sub.cancel();
-    }
     _subscriptions.clear();
+    _recentOutbox.clear();
+    _roomId = null;
+    _secretKey = null;
+    _roomTopicHash = null;
+    _subscriptionId = null;
+
+    if (_anyRelayReadyCompleter != null &&
+        !_anyRelayReadyCompleter!.isCompleted) {
+      _anyRelayReadyCompleter!.complete();
+    }
+    _anyRelayReadyCompleter = null;
     _notifyRelayCount();
+
+    await Future.wait([
+      for (final sub in subsToCancel)
+        sub.cancel().catchError((Object _) {}),
+      for (final channel in channelsToClose)
+        _closeChannelSafely(channel, subId: subId),
+    ]);
   }
 
   /// Permanently closes all streams and sockets.
@@ -209,22 +221,42 @@ final class NostrRelaySignalingClient {
     await _connectedCountController.close();
   }
 
+  Future<void> _closeChannelSafely(
+    WebSocketChannel channel, {
+    required String? subId,
+  }) async {
+    try {
+      if (subId != null) {
+        channel.sink.add(jsonEncode(['CLOSE', subId]));
+      }
+    } on Object {
+      // Ignore send errors on closed or unready relay sockets.
+    }
+    try {
+      await channel.sink.close().timeout(const Duration(milliseconds: 400));
+    } on Object {
+      // Never block indefinitely waiting for a remote WebSocket close ACK.
+    }
+  }
+
   Future<void> _connectSingleRelay({
     required String url,
     required String reqPayload,
     required int generation,
   }) async {
+    WebSocketChannel? channel;
     try {
-      final channel = _channelFactory(Uri.parse(url));
+      channel = _channelFactory(Uri.parse(url));
       if (generation != _connectGeneration) {
-        unawaited(channel.sink.close());
+        unawaited(_closeChannelSafely(channel, subId: null));
         return;
       }
       _allChannels[url] = channel;
 
       await channel.ready.timeout(const Duration(seconds: 6));
       if (generation != _connectGeneration) {
-        unawaited(channel.sink.close());
+        _dropRelay(url, channel: channel);
+        unawaited(_closeChannelSafely(channel, subId: null));
         return;
       }
 
@@ -235,23 +267,24 @@ final class NostrRelaySignalingClient {
       }
       _notifyRelayCount();
 
-      final sub = channel.stream.listen(
+      final boundChannel = channel;
+      final sub = boundChannel.stream.listen(
         _handleRelayFrame,
-        onError: (_) => _dropRelay(url),
-        onDone: () => _dropRelay(url),
+        onError: (_) => _dropRelay(url, channel: boundChannel),
+        onDone: () => _dropRelay(url, channel: boundChannel),
       );
       _subscriptions.add(sub);
 
-      channel.sink.add(reqPayload);
+      boundChannel.sink.add(reqPayload);
 
       // Replay any recent signaling frames (e.g. HOST_RESUMED / ANSWER) onto
       // this newly opened relay so late-connecting relays stay in sync.
       _pruneOutbox();
       for (final queued in List<_QueuedFrame>.of(_recentOutbox)) {
-        channel.sink.add(queued.frame);
+        boundChannel.sink.add(queued.frame);
       }
     } on Object {
-      _dropRelay(url);
+      _dropRelay(url, channel: channel);
     }
   }
 
@@ -296,7 +329,10 @@ final class NostrRelaySignalingClient {
     _recentOutbox.removeWhere((item) => item.createdAt.isBefore(cutoff));
   }
 
-  void _dropRelay(String url) {
+  void _dropRelay(String url, {WebSocketChannel? channel}) {
+    if (channel != null && !identical(_allChannels[url], channel)) {
+      return;
+    }
     final removedReady = _readyChannels.remove(url) != null;
     _allChannels.remove(url);
     if (removedReady) {

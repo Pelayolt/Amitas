@@ -55,6 +55,7 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
   StreamSubscription<int>? _relayCountSub;
   Timer? _heartbeatTimer;
   int _resumeEpoch = 0;
+  int _sessionEpoch = 0;
 
   @override
   Stream<P2pHostSessionSnapshot> get snapshots => _snapshotController.stream;
@@ -66,11 +67,21 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
   }) async {
     try {
       await stopHosting();
+      final epoch = ++_sessionEpoch;
 
       _activeLink = inviteLink;
       _engine = HostProtocolEngine(initialBill: initialBill);
 
       await _enableWakelockSafely();
+      if (epoch != _sessionEpoch) {
+        await _disableWakelockSafely();
+        return const Err(
+          P2pFailure(
+            message: 'Sesión P2P cerrada antes de completarse.',
+            code: 'p2p_host_cancelled',
+          ),
+        );
+      }
 
       _signalSub = _signaling.incomingSignals.listen(_handleIncomingSignal);
       _relayCountSub = _signaling.connectedRelayCountStream.listen(
@@ -81,6 +92,15 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
         roomId: inviteLink.roomId,
         secretKeyBase64Url: inviteLink.secretKey,
       );
+      if (epoch != _sessionEpoch) {
+        await _signaling.disconnect();
+        return const Err(
+          P2pFailure(
+            message: 'Sesión P2P cerrada antes de completarse.',
+            code: 'p2p_host_cancelled',
+          ),
+        );
+      }
 
       _startHeartbeat();
 
@@ -190,26 +210,31 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
 
   @override
   Future<void> stopHosting() async {
+    final stopEpoch = ++_sessionEpoch;
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
     _cancelResumeBeacons();
 
-    await _signalSub?.cancel();
+    final signalCancel = _signalSub?.cancel();
     _signalSub = null;
-    await _relayCountSub?.cancel();
+    final relayCountCancel = _relayCountSub?.cancel();
     _relayCountSub = null;
-
-    for (final peerId in _peers.keys.toList()) {
-      await _closePeer(peerId, notifyEngine: false);
-    }
-    _peers.clear();
-    _earlyIceByPeerId.clear();
-
-    await _signaling.disconnect();
-    await _disableWakelockSafely();
-
     _engine = null;
     _activeLink = null;
+    _earlyIceByPeerId.clear();
+
+    final peerIds = _peers.keys.toList(growable: false);
+    await Future.wait([
+      if (signalCancel != null) signalCancel.catchError((Object _) {}),
+      if (relayCountCancel != null) relayCountCancel.catchError((Object _) {}),
+      for (final peerId in peerIds) _closePeer(peerId, notifyEngine: false),
+      _signaling.disconnect(),
+    ]);
+    _peers.clear();
+
+    if (stopEpoch == _sessionEpoch) {
+      await _disableWakelockSafely();
+    }
   }
 
   void _startHeartbeat() {
@@ -270,6 +295,14 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
 
     try {
       final pc = await createPeerConnection(_rtcConfig);
+      if (_engine == null || _activeLink == null) {
+        unawaited(
+          pc.close().timeout(const Duration(milliseconds: 400)).catchError(
+                (Object _) {},
+              ),
+        );
+        return;
+      }
       final transport = _GuestPeerTransport(peerId: peerId, connection: pc);
       _peers[peerId] = transport;
 
@@ -489,14 +522,18 @@ final class WebRtcHostSessionAdapter implements P2pHostSessionRepository {
     if (transport == null) return;
     transport.isChannelOpen = false;
     try {
-      await transport.channel?.close();
+      await transport.channel
+          ?.close()
+          .timeout(const Duration(milliseconds: 400));
     } on Object {
-      // Ignore close errors.
+      // Ignore close errors or timeouts.
     }
     try {
-      await transport.connection.close();
+      await transport.connection
+          .close()
+          .timeout(const Duration(milliseconds: 400));
     } on Object {
-      // Ignore close errors.
+      // Ignore close errors or timeouts.
     }
 
     if (notifyEngine && _engine != null) {

@@ -30,8 +30,10 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
   final SaveBillUseCase _saveBill;
 
   StreamSubscription<P2pHostSessionSnapshot>? _snapshotSub;
+  Future<void> _pendingStop = Future<void>.value();
   String _baseUrl;
   Bill? _lastBroadcastBill;
+  int _sessionGeneration = 0;
 
   /// Current configured GitHub Pages base URL.
   String get baseUrl => _baseUrl;
@@ -92,9 +94,20 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
         // Emit P2pHostStarting synchronously with the generated link BEFORE
         // awaiting Nostr/WebRTC setup so the QR modal immediately shares the
         // exact same roomId and secretKey.
+        final generation = ++_sessionGeneration;
         emit(P2pHostStarting(inviteLink: value, baseUrl: targetBase));
+
         await _snapshotSub?.cancel();
+        _snapshotSub = null;
+        try {
+          await _pendingStop;
+        } on Object {
+          // Previous teardown errors must not block a fresh session.
+        }
+        if (generation != _sessionGeneration || isClosed) return;
+
         _snapshotSub = _sessionRepository.snapshots.listen((snapshot) {
+          if (generation != _sessionGeneration || isClosed) return;
           _lastBroadcastBill = snapshot.bill;
           emit(P2pHostActive(snapshot: snapshot, baseUrl: _baseUrl));
         });
@@ -104,6 +117,12 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
           inviteLink: value,
           initialBill: bill,
         );
+        if (generation != _sessionGeneration || isClosed) {
+          if (state is P2pHostInactive) {
+            await _stopHostingSafely();
+          }
+          return;
+        }
         switch (startResult) {
           case Success(:final value):
             emit(P2pHostActive(snapshot: value, baseUrl: _baseUrl));
@@ -133,24 +152,64 @@ final class P2pHostCubit extends Cubit<P2pHostState> {
   /// the Host app returns to foreground (`AppLifecycleState.resumed`).
   Future<void> handleAppResumed(Bill bill) async {
     if (state is! P2pHostActive) return;
+    final generation = _sessionGeneration;
     await _saveBill(bill);
+    if (generation != _sessionGeneration ||
+        isClosed ||
+        state is! P2pHostActive) {
+      return;
+    }
     await _sessionRepository.syncHostBill(bill);
+    if (generation != _sessionGeneration ||
+        isClosed ||
+        state is! P2pHostActive) {
+      return;
+    }
     await _sessionRepository.resumeHosting();
   }
 
   /// Closes all guest WebRTC connections, Nostr relays, and releases wake lock.
+  ///
+  /// Transitions to [P2pHostInactive] immediately so the QR traffic-light
+  /// indicator flips red without waiting on remote socket close handshakes.
   Future<void> stopSession() async {
-    await _snapshotSub?.cancel();
+    _sessionGeneration += 1;
+    final sub = _snapshotSub;
     _snapshotSub = null;
     _lastBroadcastBill = null;
-    await _sessionRepository.stopHosting();
-    emit(const P2pHostInactive());
+    if (!isClosed) {
+      emit(const P2pHostInactive());
+    }
+    final teardown = _teardownSession(sub);
+    _pendingStop = teardown;
+    await teardown;
+  }
+
+  Future<void> _teardownSession(
+    StreamSubscription<P2pHostSessionSnapshot>? sub,
+  ) async {
+    try {
+      await sub?.cancel();
+    } on Object {
+      // Ignore stream cancellation errors.
+    }
+    await _stopHostingSafely();
+  }
+
+  Future<void> _stopHostingSafely() async {
+    try {
+      await _sessionRepository.stopHosting();
+    } on Object {
+      // Never allow teardown transport errors to crash or resurrect the UI.
+    }
   }
 
   @override
   Future<void> close() async {
-    await _snapshotSub?.cancel();
-    await _sessionRepository.stopHosting();
+    _sessionGeneration += 1;
+    final sub = _snapshotSub;
+    _snapshotSub = null;
+    await _teardownSession(sub);
     return super.close();
   }
 }
