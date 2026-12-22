@@ -227,8 +227,8 @@ abstract final class AppTheme {
   /// Deep espresso ink color for brand headers, QR codes, and boutique cards.
   static const Color atlanticInk = Color(0xFF3E261D);
 
-  /// Signature logo plate cream (`#E8DED5`) from the themed plate icon.
-  static const Color logoCream = Color(0xFFE8DED5);
+  /// Signature logo plate cream (`#EFE6DC`) from the minimalist plate icon.
+  static const Color logoCream = Color(0xFFEFE6DC);
 
   /// Signature logo espresso (`#4A2E23`) from the themed plate icon.
   static const Color logoEspresso = Color(0xFF4A2E23);

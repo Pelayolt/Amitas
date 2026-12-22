@@ -33,9 +33,7 @@ class AmitasMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final resolvedPlate =
-        plateColor ?? (isDark ? const Color(0xFFEFE3D7) : AppTheme.logoCream);
+    final resolvedPlate = plateColor ?? AppTheme.logoCream;
     final resolvedInk = inkColor ?? AppTheme.logoEspresso;
 
     return SizedBox(
@@ -60,52 +58,57 @@ class _AmitasPlateLogoPainter extends CustomPainter {
   final Color plateColor;
   final Color inkColor;
 
-  // Built once lazily for 0 allocation overhead across repaints.
+  // Built once lazily for 0 allocation overhead across repaints (Option 2
+  // Swiss-minimalist geometry mapped from 108dp [18..90] -> [0..72]).
   static final Path _bigSlice = _roundedWedgePath(
-    cx: 35.3,
+    cx: 35.1,
     cy: 36,
-    radius: 23.2,
-    startDeg: 45,
-    endDeg: 315,
-    innerCorner: 2.4,
-    outerCorner: 1.95,
+    radius: 22.8,
+    startDeg: 46,
+    endDeg: 314,
+    innerCorner: 2.6,
+    outerCorner: 2.1,
   );
   static final Path _topSlice = _roundedWedgePath(
-    cx: 38.2,
+    cx: 38.4,
     cy: 36,
-    radius: 21.3,
-    startDeg: -42.5,
-    endDeg: -17.5,
-    innerCorner: 1.6,
-    outerCorner: 1.4,
+    radius: 20.8,
+    startDeg: -43,
+    endDeg: -18,
+    innerCorner: 1.7,
+    outerCorner: 1.5,
   );
   static final Path _midSlice = _roundedWedgePath(
-    cx: 38.2,
+    cx: 38.4,
     cy: 36,
-    radius: 21.3,
+    radius: 20.8,
     startDeg: -12.5,
     endDeg: 12.5,
-    innerCorner: 1.6,
-    outerCorner: 1.4,
+    innerCorner: 1.7,
+    outerCorner: 1.5,
   );
   static final Path _botSlice = _roundedWedgePath(
-    cx: 38.2,
+    cx: 38.4,
     cy: 36,
-    radius: 21.3,
-    startDeg: 17.5,
-    endDeg: 42.5,
-    innerCorner: 1.6,
-    outerCorner: 1.4,
+    radius: 20.8,
+    startDeg: 18,
+    endDeg: 43,
+    innerCorner: 1.7,
+    outerCorner: 1.5,
   );
-  static final Path _forkPath = _buildForkPath();
+  static final Path _forkPath = _buildMinimalForkPath();
 
   @override
   void paint(Canvas canvas, Size size) {
     final scale = size.shortestSide / 72.0;
+    final topColor = Color.lerp(plateColor, inkColor, 0.72)!;
+    final midColor = Color.lerp(plateColor, inkColor, 0.48)!;
+    final botColor = Color.lerp(plateColor, inkColor, 0.85)!;
+
     canvas
       ..save()
       ..scale(scale, scale)
-      // 1. Warm cream ceramic plate circle
+      // 1. Flat warm cream ceramic plate circle
       ..drawCircle(
         const Offset(36, 36),
         35.5,
@@ -113,51 +116,48 @@ class _AmitasPlateLogoPainter extends CustomPainter {
           ..color = plateColor
           ..style = PaintingStyle.fill,
       )
-      // 2. Crisp recessed plate well ring
+      // 2. Crisp thin espresso plate ring
       ..drawCircle(
         const Offset(36, 36),
-        27.6,
+        27.4,
         Paint()
-          ..color = inkColor
+          ..color = inkColor.withAlpha(224)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6,
+          ..strokeWidth = 1.4,
       )
-      // 3. Asymmetric pie portions (1 giant + 3 tiny with tonal espresso steps)
+      // 3. Pure flat matte pie portions (1 giant + 3 tiny tonal steps)
       ..drawPath(_bigSlice, Paint()..color = inkColor)
-      ..drawPath(_topSlice, Paint()..color = inkColor.withAlpha(184))
-      ..drawPath(_midSlice, Paint()..color = inkColor.withAlpha(128))
-      ..drawPath(_botSlice, Paint()..color = inkColor.withAlpha(209));
+      ..drawPath(_topSlice, Paint()..color = topColor)
+      ..drawPath(_midSlice, Paint()..color = midColor)
+      ..drawPath(_botSlice, Paint()..color = botColor);
 
-    // 4. Big fork on giant slice with crisp cream cutout halo
-    _drawFork(
+    // 4. Big minimalist 3-tine fork carved cleanly in pure negative space
+    _drawNegativeFork(
       canvas,
-      dx: 23.4,
-      dy: 43.5,
+      dx: 24.5,
+      dy: 41.8,
       angleDeg: 36,
-      forkScale: 0.99,
-      haloStrokeWidth: 2.3,
+      forkScale: 0.95,
     );
 
-    // 5. Tiny fork on right-hand slices with crisp cream cutout halo
-    _drawFork(
+    // 5. Tiny minimalist 3-tine fork carved cleanly in pure negative space
+    _drawNegativeFork(
       canvas,
-      dx: 55.2,
-      dy: 40.6,
+      dx: 52.5,
+      dy: 38.6,
       angleDeg: -42,
-      forkScale: 0.47,
-      haloStrokeWidth: 3.3,
+      forkScale: 0.46,
     );
 
     canvas.restore();
   }
 
-  void _drawFork(
+  void _drawNegativeFork(
     Canvas canvas, {
     required double dx,
     required double dy,
     required double angleDeg,
     required double forkScale,
-    required double haloStrokeWidth,
   }) {
     canvas
       ..save()
@@ -168,15 +168,6 @@ class _AmitasPlateLogoPainter extends CustomPainter {
         _forkPath,
         Paint()
           ..color = plateColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = haloStrokeWidth
-          ..strokeJoin = StrokeJoin.round
-          ..strokeCap = StrokeCap.round,
-      )
-      ..drawPath(
-        _forkPath,
-        Paint()
-          ..color = inkColor
           ..style = PaintingStyle.fill,
       )
       ..restore();
@@ -225,30 +216,26 @@ class _AmitasPlateLogoPainter extends CustomPainter {
       ..close();
   }
 
-  static Path _buildForkPath() {
+  static Path _buildMinimalForkPath() {
     return Path()
-      ..moveTo(0, 16.4)
-      ..cubicTo(-1.55, 16.4, -2.25, 15.2, -2.12, 13.3)
-      ..cubicTo(-1.96, 10.3, -1.25, 5.2, -1.04, 1.6)
-      ..cubicTo(-0.96, -0.1, -3.2, -1, -3.72, -3.3)
-      ..cubicTo(-3.98, -4.5, -3.9, -7.6, -3.8, -13.6)
-      ..cubicTo(-3.77, -14.8, -2.55, -14.8, -2.51, -13.6)
-      ..lineTo(-2.41, -6.5)
-      ..cubicTo(-2.39, -5.65, -1.65, -5.65, -1.63, -6.5)
-      ..lineTo(-1.57, -14.4)
-      ..cubicTo(-1.54, -15.6, -0.34, -15.6, -0.31, -14.4)
-      ..lineTo(-0.29, -6.4)
-      ..cubicTo(-0.28, -5.55, 0.28, -5.55, 0.29, -6.4)
-      ..lineTo(0.31, -14.4)
-      ..cubicTo(0.34, -15.6, 1.54, -15.6, 1.57, -14.4)
-      ..lineTo(1.63, -6.5)
-      ..cubicTo(1.65, -5.65, 2.39, -5.65, 2.41, -6.5)
-      ..lineTo(2.51, -13.6)
-      ..cubicTo(2.55, -14.8, 3.77, -14.8, 3.8, -13.6)
-      ..cubicTo(3.9, -7.6, 3.98, -4.5, 3.72, -3.3)
-      ..cubicTo(3.2, -1, 0.96, -0.1, 1.04, 1.6)
-      ..cubicTo(1.25, 5.2, 1.96, 10.3, 2.12, 13.3)
-      ..cubicTo(2.25, 15.2, 1.55, 16.4, 0, 16.4)
+      ..moveTo(0, 14.8)
+      ..cubicTo(-1.55, 14.8, -2, 13.7, -1.9, 12.1)
+      ..lineTo(-1.25, 1.8)
+      ..cubicTo(-1.2, 0.2, -3.6, -0.8, -3.75, -3.6)
+      ..lineTo(-3.75, -12.6)
+      ..cubicTo(-3.75, -13.95, -2.25, -13.95, -2.25, -12.6)
+      ..lineTo(-2.25, -5.8)
+      ..cubicTo(-2.25, -4.85, -0.85, -4.85, -0.85, -5.8)
+      ..lineTo(-0.85, -13.1)
+      ..cubicTo(-0.85, -14.45, 0.85, -14.45, 0.85, -13.1)
+      ..lineTo(0.85, -5.8)
+      ..cubicTo(0.85, -4.85, 2.25, -4.85, 2.25, -5.8)
+      ..lineTo(2.25, -12.6)
+      ..cubicTo(2.25, -13.95, 3.75, -13.95, 3.75, -12.6)
+      ..lineTo(3.75, -3.6)
+      ..cubicTo(3.6, -0.8, 1.2, 0.2, 1.25, 1.8)
+      ..lineTo(1.9, 12.1)
+      ..cubicTo(2, 13.7, 1.55, 14.8, 0, 14.8)
       ..close();
   }
 
