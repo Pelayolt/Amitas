@@ -104,7 +104,13 @@ void main() {
       await tester.pumpWidget(const AmitasApp());
       await tester.pumpAndSettle();
 
-      // 1. Opens directly to receipt capture (no mode-choice modal).
+      // 0. First launch prompts once for the local host display name.
+      expect(find.text('¿Cómo te llamas en la mesa?'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Ana');
+      await tester.tap(find.text('Empezar'));
+      await tester.pumpAndSettle();
+
+      // 1. Lands directly on receipt capture (no mode-choice modal).
       expect(find.text('Foto al ticket y a repartir'), findsOneWidget);
 
       // 2. Scan realistic Galician pulpería ticket via demo chip.
@@ -115,7 +121,7 @@ void main() {
       expect(find.text('CAÑA ESTRELLA'), findsOneWidget);
       expect(find.text('39,60 €'), findsOneWidget);
 
-      // 3. Proceed to tactile table screen.
+      // 3. Proceed to tactile table screen — "Ana" is already auto-created!
       await tester.tap(find.text('Repartir cuenta'));
       await tester.pumpAndSettle();
 
@@ -124,14 +130,9 @@ void main() {
         find.text('Faltan 39,60 € por asignar (5 artículos)'),
         findsOneWidget,
       );
+      expect(find.text('Ana'), findsOneWidget);
 
-      // 4. Add two quick diners (Ana & Brais).
-      await tester.tap(find.text('Comensal'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), 'Ana');
-      await tester.tap(find.text('Añadir'));
-      await tester.pumpAndSettle();
-
+      // 4. Add a second diner (Brais) alongside auto-created host Ana.
       await tester.tap(find.text('Comensal'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Brais');

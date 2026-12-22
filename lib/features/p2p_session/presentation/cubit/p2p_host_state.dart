@@ -3,11 +3,42 @@ import 'package:amitas/features/p2p_session/domain/entities/guest_invite_link.da
 import 'package:amitas/features/p2p_session/domain/repositories/p2p_host_session_repository.dart';
 import 'package:meta/meta.dart';
 
+/// Real-time transport health shown on the QR button and embedded QR sheet.
+enum P2pHealthStatus {
+  /// Host session has not been started yet (red indicator).
+  inactive,
+
+  /// Opening Nostr relays or renegotiating ICE after background resume
+  /// (yellow/amber indicator).
+  connecting,
+
+  /// Genuinely active: at least one ready Nostr relay OR at least one open
+  /// WebRTC guest DataChannel (green indicator).
+  live,
+
+  /// Started/errored, but currently 0 ready relays and 0 connected guests
+  /// (red indicator).
+  offline,
+}
+
 /// Immutable UDF states for the live WebRTC star-topology Host session.
 @immutable
 sealed class P2pHostState {
   /// Creates a [P2pHostState].
   const P2pHostState();
+
+  /// Derives the truthful real-time [P2pHealthStatus] for UI indicators.
+  P2pHealthStatus get healthStatus => switch (this) {
+        P2pHostInactive() => P2pHealthStatus.inactive,
+        P2pHostStarting() => P2pHealthStatus.connecting,
+        P2pHostError() => P2pHealthStatus.offline,
+        P2pHostActive(:final snapshot) => snapshot.isReconnecting
+            ? P2pHealthStatus.connecting
+            : (snapshot.connectedRelayCount > 0 ||
+                    snapshot.connectedGuestCount > 0)
+                ? P2pHealthStatus.live
+                : P2pHealthStatus.offline,
+      };
 }
 
 /// Offline single-device mode (Mode 1); no P2P host session is running.

@@ -5,6 +5,7 @@ import 'package:amitas/core/error/failure.dart';
 import 'package:amitas/core/result/result.dart';
 import 'package:amitas/features/p2p_session/data/crypto/nostr_bip340_signer.dart';
 import 'package:amitas/features/p2p_session/domain/services/signaling_crypto.dart';
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 /// Ephemeral multi-relay WebSocket signaling client over public Nostr relays
@@ -23,7 +24,13 @@ final class NostrRelaySignalingClient {
   })  : _crypto = crypto,
         _signer = signer ?? NostrBip340Signer(),
         _relayUrls = List<String>.unmodifiable(relayUrls),
-        _channelFactory = channelFactory ?? WebSocketChannel.connect;
+        _channelFactory = channelFactory ?? _defaultChannelFactory;
+
+  static WebSocketChannel _defaultChannelFactory(Uri uri) =>
+      IOWebSocketChannel.connect(
+        uri,
+        pingInterval: const Duration(seconds: 8),
+      );
 
   /// Default free public Nostr relays verified for fast NIP-01 ephemeral
   /// (`kind: 24071`) delivery.

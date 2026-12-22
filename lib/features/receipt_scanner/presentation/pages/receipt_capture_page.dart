@@ -15,6 +15,9 @@ import 'package:amitas/features/receipt_scanner/data/repositories/fake_ocr_repos
 import 'package:amitas/features/receipt_scanner/presentation/cubit/receipt_scanner_cubit.dart';
 import 'package:amitas/features/receipt_scanner/presentation/cubit/receipt_scanner_state.dart';
 import 'package:amitas/features/receipt_scanner/presentation/widgets/item_editor_sheet.dart';
+import 'package:amitas/features/user_profile/presentation/cubit/user_profile_cubit.dart';
+import 'package:amitas/features/user_profile/presentation/cubit/user_profile_state.dart';
+import 'package:amitas/features/user_profile/presentation/widgets/user_profile_setup.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -97,6 +100,51 @@ class ReceiptCapturePage extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               const ThemeToggleButton(),
+              BlocBuilder<UserProfileCubit, UserProfileState>(
+                builder: (context, profileState) {
+                  if (profileState is! UserProfileReady) {
+                    return const SizedBox.shrink();
+                  }
+                  final profile = profileState.profile;
+                  final avatarColor =
+                      AppTheme.avatarColorFor(profile.colorIndex);
+                  return Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: Tooltip(
+                      message: 'Tu perfil (${profile.name})',
+                      child: GestureDetector(
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          showEditUserProfileSheet(
+                            context,
+                            currentProfile: profile,
+                          );
+                        },
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          padding: const EdgeInsets.all(2.5),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: avatarColor, width: 1.8),
+                          ),
+                          child: CircleAvatar(
+                            backgroundColor: avatarColor,
+                            child: Text(
+                              profile.initials,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
               const SizedBox(width: 12),
             ],
           ),
@@ -976,10 +1024,14 @@ class _EditableReceiptView extends StatelessWidget {
     ReceiptScannerLoaded loaded,
   ) {
     final now = DateTime.now().toUtc();
-    final bill = loaded.toBill(
+    final profile = context.read<UserProfileCubit?>()?.currentProfile;
+    var bill = loaded.toBill(
       id: 'bill_${now.microsecondsSinceEpoch}',
       createdAt: now,
     );
+    if (profile != null && bill.participants.isEmpty) {
+      bill = bill.copyWith(participants: [profile.toHostParticipant()]);
+    }
 
     Navigator.of(context).push(
       MaterialPageRoute<void>(

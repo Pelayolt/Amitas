@@ -184,6 +184,9 @@ class _ActiveTableScaffold extends StatelessWidget {
                 if (p2pCubit.state is P2pHostInactive ||
                     p2pCubit.state is P2pHostError) {
                   p2pCubit.startSession(bill: bill);
+                } else if (p2pCubit.state.healthStatus ==
+                    P2pHealthStatus.offline) {
+                  p2pCubit.handleAppResumed(bill);
                 }
                 showInviteTableQrSheet(
                   context,
@@ -440,9 +443,10 @@ class _ActiveTableScaffold extends StatelessWidget {
   }
 }
 
-/// Compact AppBar QR pill replacing the old full-width green P2P banner.
-/// Displays a clean glowing live dot + guest count while P2P is active without
-/// burning continuous animation frames during long wakelock table sessions.
+/// Compact AppBar QR pill displaying the **real** P2P connection health:
+/// - **Green**: genuinely active (`relays > 0` or live WebRTC guests > 0).
+/// - **Yellow/Amber**: starting or reconnecting relays.
+/// - **Red**: inactive, offline (`0 relays & 0 guests`), or errored.
 class _LiveQrActionButton extends StatelessWidget {
   const _LiveQrActionButton({
     required this.state,
@@ -452,34 +456,53 @@ class _LiveQrActionButton extends StatelessWidget {
   final P2pHostState state;
   final VoidCallback onPressed;
 
-  bool get _isLive => state is P2pHostActive || state is P2pHostStarting;
-
   @override
   Widget build(BuildContext context) {
     final colors = context.amitasColors;
+    final errorColor = Theme.of(context).colorScheme.error;
+    final errorSoft = Theme.of(context).colorScheme.errorContainer;
+    final health = state.healthStatus;
     final guestCount = switch (state) {
       P2pHostActive(:final snapshot) => snapshot.connectedGuestCount,
       _ => 0,
     };
 
-    if (!_isLive) {
-      return IconButton(
-        tooltip: 'Invitar a la mesa (QR / Enlace P2P)',
-        style: IconButton.styleFrom(
-          backgroundColor: colors.inset,
-          foregroundColor: colors.ink,
-          minimumSize: const Size(38, 38),
-          padding: EdgeInsets.zero,
+    final (dotColor, bgColor, fgColor, borderColor, tooltip) = switch (health) {
+      P2pHealthStatus.live => (
+          colors.success,
+          colors.successSoft,
+          colors.success,
+          colors.success.withAlpha(110),
+          'Mesa P2P activa · $guestCount '
+              '${guestCount == 1 ? 'invitado' : 'invitados'}',
         ),
-        onPressed: onPressed,
-        icon: const Icon(Icons.qr_code_2_rounded, size: 20),
-      );
-    }
+      P2pHealthStatus.connecting => (
+          colors.pending,
+          colors.pendingSoft,
+          colors.pending,
+          colors.pending.withAlpha(115),
+          'Iniciando o reconectando conexión P2P...',
+        ),
+      P2pHealthStatus.offline => (
+          errorColor,
+          errorSoft,
+          errorColor,
+          errorColor.withAlpha(120),
+          'Sin conexión P2P · Toca para reconectar',
+        ),
+      P2pHealthStatus.inactive => (
+          errorColor,
+          colors.inset,
+          colors.ink,
+          colors.hairline,
+          'Mesa P2P inactiva · Toca para abrir QR e invitar',
+        ),
+    };
 
     return Tooltip(
-      message: 'Mesa P2P activa · Toca para ver QR o gestionar',
+      message: tooltip,
       child: Material(
-        color: colors.successSoft,
+        color: bgColor,
         borderRadius: BorderRadius.circular(999),
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
@@ -491,40 +514,44 @@ class _LiveQrActionButton extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 11),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: colors.success.withAlpha(105)),
+              border: Border.all(color: borderColor),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 8,
-                  height: 8,
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  width: 8.5,
+                  height: 8.5,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: colors.success,
-                    boxShadow: [
-                      BoxShadow(
-                        color: colors.success.withAlpha(130),
-                        blurRadius: 6,
-                        spreadRadius: 1,
-                      ),
-                    ],
+                    color: dotColor,
+                    boxShadow: health == P2pHealthStatus.live ||
+                            health == P2pHealthStatus.connecting
+                        ? [
+                            BoxShadow(
+                              color: dotColor.withAlpha(140),
+                              blurRadius: 6,
+                              spreadRadius: 1,
+                            ),
+                          ]
+                        : null,
                   ),
                 ),
                 const SizedBox(width: 6),
                 Icon(
                   Icons.qr_code_2_rounded,
                   size: 18,
-                  color: colors.success,
+                  color: fgColor,
                 ),
-                if (guestCount > 0) ...[
+                if (health == P2pHealthStatus.live && guestCount > 0) ...[
                   const SizedBox(width: 4),
                   Text(
                     '$guestCount',
                     style: AppTheme.tabularPriceStyle(
                       const TextStyle(fontSize: 12.5),
                       fontWeight: FontWeight.w800,
-                      color: colors.success,
+                      color: fgColor,
                     ),
                   ),
                 ],

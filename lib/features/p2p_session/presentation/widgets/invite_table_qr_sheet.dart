@@ -331,8 +331,9 @@ class _EmbeddedP2pStatusCard extends StatelessWidget {
       P2pHostStarting() => Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
-            color: colors.inset,
+            color: colors.pendingSoft,
             borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: colors.pending.withAlpha(80)),
           ),
           child: Row(
             children: [
@@ -341,17 +342,17 @@ class _EmbeddedP2pStatusCard extends StatelessWidget {
                 height: 16,
                 child: CircularProgressIndicator(
                   strokeWidth: 2.2,
-                  color: colors.vermut,
+                  color: colors.pending,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Abriendo mesa colaborativa en directo...',
+                  'Iniciando conexión P2P...',
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: colors.ink,
+                    fontWeight: FontWeight.w700,
+                    color: colors.pending,
                   ),
                 ),
               ),
@@ -390,68 +391,93 @@ class _EmbeddedP2pStatusCard extends StatelessWidget {
             ],
           ),
         ),
-      P2pHostActive(:final snapshot) => Container(
-          padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-          decoration: BoxDecoration(
-            color: colors.inset,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colors.success,
+      P2pHostActive(:final snapshot) => () {
+          final health = hostState.healthStatus;
+          final errorColor = Theme.of(context).colorScheme.error;
+          final dotColor = switch (health) {
+            P2pHealthStatus.live => colors.success,
+            P2pHealthStatus.connecting => colors.pending,
+            P2pHealthStatus.offline || P2pHealthStatus.inactive => errorColor,
+          };
+          final titleText = switch (health) {
+            P2pHealthStatus.connecting => 'Reconectando mesa P2P...',
+            P2pHealthStatus.offline =>
+              'Sin conexión P2P · Sin señal de relays',
+            P2pHealthStatus.live || P2pHealthStatus.inactive =>
+              'Mesa en directo · ${snapshot.connectedGuestCount} '
+                  '${snapshot.connectedGuestCount == 1
+                      ? 'invitado'
+                      : 'invitados'}',
+          };
+          final subtitleText = switch (health) {
+            P2pHealthStatus.offline =>
+              'Comprueba tu red y pulsa el botón de reconectar',
+            P2pHealthStatus.connecting =>
+              'Abriendo canales cifrados sin servidor...',
+            P2pHealthStatus.live || P2pHealthStatus.inactive =>
+              'Conexión directa cifrada sin servidor',
+          };
+          return Container(
+            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+            decoration: BoxDecoration(
+              color: colors.inset,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: dotColor,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      snapshot.isReconnecting
-                          ? 'Reconectando invitados...'
-                          : 'Mesa en directo · '
-                              '${snapshot.connectedGuestCount} '
-                              '${snapshot.connectedGuestCount == 1
-                                  ? 'invitado'
-                                  : 'invitados'}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: colors.ink,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        titleText,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: colors.ink,
+                        ),
                       ),
-                    ),
-                    Text(
-                      'Conexión directa cifrada sin servidor',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: colors.inkMuted,
+                      Text(
+                        subtitleText,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: colors.inkMuted,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Reconectar invitados',
-                onPressed: onReconnect,
-                icon: Icon(Icons.refresh_rounded, size: 20, color: colors.ink),
-              ),
-              IconButton(
-                tooltip: 'Cerrar mesa colaborativa',
-                onPressed: onStop,
-                icon: Icon(
-                  Icons.power_settings_new_rounded,
-                  size: 20,
-                  color: colors.vermut,
+                IconButton(
+                  tooltip: 'Reconectar invitados',
+                  onPressed: onReconnect,
+                  icon: Icon(
+                    Icons.refresh_rounded,
+                    size: 20,
+                    color: colors.ink,
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ),
+                IconButton(
+                  tooltip: 'Cerrar mesa colaborativa',
+                  onPressed: onStop,
+                  icon: Icon(
+                    Icons.power_settings_new_rounded,
+                    size: 20,
+                    color: colors.vermut,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }(),
     };
   }
 }

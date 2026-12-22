@@ -38,6 +38,10 @@ import 'package:amitas/features/summary_export/domain/repositories/share_reposit
 import 'package:amitas/features/summary_export/domain/usecases/build_whatsapp_summary_text_use_case.dart';
 import 'package:amitas/features/summary_export/domain/usecases/export_summary_use_case.dart';
 import 'package:amitas/features/summary_export/presentation/cubit/summary_export_cubit.dart';
+import 'package:amitas/features/user_profile/data/repositories/in_memory_user_profile_repository.dart';
+import 'package:amitas/features/user_profile/data/repositories/local_file_user_profile_repository.dart';
+import 'package:amitas/features/user_profile/domain/repositories/user_profile_repository.dart';
+import 'package:amitas/features/user_profile/presentation/cubit/user_profile_cubit.dart';
 import 'package:get_it/get_it.dart';
 
 /// Global GetIt service locator for A Mitas dependency injection.
@@ -57,6 +61,7 @@ Future<void> configureDependencies({
   ReceiptImagePicker? imagePickerOverride,
   ShareRepository? shareRepositoryOverride,
   P2pHostSessionRepository? p2pHostSessionRepositoryOverride,
+  UserProfileRepository? userProfileRepositoryOverride,
 }) async {
   await sl.reset();
 
@@ -104,6 +109,19 @@ Future<void> configureDependencies({
     sl.registerLazySingleton<ReceiptImagePicker>(FakeReceiptImagePicker.new);
   } else {
     sl.registerLazySingleton<ReceiptImagePicker>(DeviceReceiptImagePicker.new);
+  }
+
+  // Local host user profile (100% offline, zero accounts)
+  if (userProfileRepositoryOverride != null) {
+    sl.registerSingleton<UserProfileRepository>(userProfileRepositoryOverride);
+  } else if (useFakeOcr) {
+    sl.registerLazySingleton<UserProfileRepository>(
+      InMemoryUserProfileRepository.new,
+    );
+  } else {
+    sl.registerLazySingleton<UserProfileRepository>(
+      LocalFileUserProfileRepository.new,
+    );
   }
 
   // Share & P2P stateless codec adapters
@@ -228,5 +246,8 @@ Future<void> configureDependencies({
         generateInviteLink: sl<GenerateGuestInviteLinkUseCase>(),
         saveBill: sl<SaveBillUseCase>(),
       ),
+    )
+    ..registerFactory<UserProfileCubit>(
+      () => UserProfileCubit(repository: sl<UserProfileRepository>()),
     );
 }
