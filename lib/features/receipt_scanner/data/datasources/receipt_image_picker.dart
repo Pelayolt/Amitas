@@ -1,10 +1,15 @@
+import 'dart:io';
+
 import 'package:amitas/core/error/failure.dart';
 import 'package:amitas/core/result/result.dart';
+import 'package:flutter/services.dart';
+import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 import 'package:image_picker/image_picker.dart';
 
 /// Source selection for picking a receipt image.
 enum ReceiptImageOrigin {
-  /// Live device camera capture.
+  /// Live device camera capture (uses ML Kit Document Scanner on Android with
+  /// perspective deskew and edge crop, falling back to `image_picker`).
   camera,
 
   /// Existing photo selected from the device gallery.
@@ -22,7 +27,12 @@ abstract interface class ReceiptImagePicker {
   bool get usesDeviceCamera;
 }
 
-/// Concrete [ReceiptImagePicker] backed by `image_picker`.
+/// Concrete [ReceiptImagePicker] combining:
+/// - **On-device Vision ML Document Scanner** (`google_mlkit_document_scanner`)
+///   on Android camera capture: detects receipt edges live, crops out table
+///   clutter, de-warps perspective trapezoids, and applies AI lighting cleanup.
+/// - **Graceful `image_picker` fallback** on iOS, Gallery imports, or Android
+///   devices without Play Services Document Scanner.
 final class DeviceReceiptImagePicker implements ReceiptImagePicker {
   /// Creates a [DeviceReceiptImagePicker].
   DeviceReceiptImagePicker({ImagePicker? picker})
@@ -37,6 +47,15 @@ final class DeviceReceiptImagePicker implements ReceiptImagePicker {
   Future<Result<String?, Failure>> pickImagePath(
     ReceiptImageOrigin origin,
   ) async {
+    if (origin == ReceiptImageOrigin.camera && Platform.isAndroid) {
+      final mlScanResult = await _tryAndroidDocumentScanner();
+      if (mlScanResult != null) {
+        return mlScanResult;
+      }
+      // Null indicates Document Scanner unavailable on this device -> fall back
+      // transparently to standard camera capture below.
+    }
+
     try {
       final source = switch (origin) {
         ReceiptImageOrigin.camera => ImageSource.camera,
@@ -55,6 +74,50 @@ final class DeviceReceiptImagePicker implements ReceiptImagePicker {
           cause: error,
         ),
       );
+    }
+  }
+
+  /// Launches Google ML Kit's on-device Document Scanner on Android.
+  ///
+  /// Returns:
+  /// - `Success(path)` when a cropped/deskewed receipt JPEG was captured.
+  /// - `Success(null)` when the user explicitly cancelled scanning.
+  /// - `null` when Play Services Document Scanner is unavailable so the caller
+  ///   falls back smoothly to `ImagePicker`.
+  Future<Result<String?, Failure>?> _tryAndroidDocumentScanner() async {
+    final scanner = DocumentScanner(
+      options: DocumentScannerOptions(
+        isGalleryImport: true,
+      ),
+    );
+    try {
+      final result = await scanner.scanDocument();
+      final images = result.images;
+      if (images == null || images.isEmpty) {
+        return const Success(null);
+      }
+      final rawPath = images.first;
+      final normalizedPath = rawPath.startsWith('file://')
+          ? Uri.parse(rawPath).toFilePath()
+          : rawPath;
+      return Success(normalizedPath);
+    } on PlatformException catch (error) {
+      final msg = '${error.code} ${error.message ?? ''}'.toLowerCase();
+      if (msg.contains('cancel')) {
+        return const Success(null);
+      }
+      // Unavailable Play Services / unsupported device -> fallback to camera.
+      return null;
+    } on MissingPluginException {
+      return null;
+    } on Exception {
+      return null;
+    } finally {
+      try {
+        await scanner.close();
+      } on Object {
+        // Ignore close errors.
+      }
     }
   }
 }

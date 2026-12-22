@@ -538,6 +538,203 @@ void main() {
       expect(receipt.reportedTotal, const Money.fromCents(3003));
       expect(receipt.hasDiscrepancy, isFalse);
     });
+
+    test(
+        'never treats garbled/spaced TOTAL, TOTAL (IVA INCL.), or Portuguese '
+        'Chapitô totals/payments as dishes while preserving TOSTA/TORTA', () {
+      const blocks = [
+        RawTextBlock(
+          text: 'CHAPITO A MESA',
+          boundingBox: TextBoundingBox.fromLTWH(160, 20, 280, 32),
+        ),
+        RawTextBlock(
+          text: 'Agua 0.5 13%',
+          boundingBox: TextBoundingBox.fromLTWH(40, 80, 240, 28),
+        ),
+        RawTextBlock(
+          text: '1,90',
+          boundingBox: TextBoundingBox.fromLTWH(560, 80, 80, 28),
+        ),
+        RawTextBlock(
+          text: 'Chourico 13%',
+          boundingBox: TextBoundingBox.fromLTWH(40, 118, 220, 28),
+        ),
+        RawTextBlock(
+          text: '7,50',
+          boundingBox: TextBoundingBox.fromLTWH(560, 118, 80, 28),
+        ),
+        RawTextBlock(
+          text: 'TOSTA DE JAMON',
+          boundingBox: TextBoundingBox.fromLTWH(40, 156, 260, 28),
+        ),
+        RawTextBlock(
+          text: '6,80',
+          boundingBox: TextBoundingBox.fromLTWH(560, 156, 80, 28),
+        ),
+        RawTextBlock(
+          text: 'TORTA DE QUESO',
+          boundingBox: TextBoundingBox.fromLTWH(40, 194, 260, 28),
+        ),
+        RawTextBlock(
+          text: '5,50',
+          boundingBox: TextBoundingBox.fromLTWH(560, 194, 80, 28),
+        ),
+        // Wide-spaced / garbled TOTAL with dots & VAT-included label
+        RawTextBlock(
+          text: 'T 0 T A L (IVA INCL.)....',
+          boundingBox: TextBoundingBox.fromLTWH(40, 248, 360, 34),
+        ),
+        RawTextBlock(
+          text: '21,70',
+          boundingBox: TextBoundingBox.fromLTWH(550, 248, 90, 34),
+        ),
+        RawTextBlock(
+          text: 'MULTIBANCO',
+          boundingBox: TextBoundingBox.fromLTWH(40, 290, 200, 26),
+        ),
+        RawTextBlock(
+          text: '21,70',
+          boundingBox: TextBoundingBox.fromLTWH(550, 290, 90, 26),
+        ),
+      ];
+
+      final receipt = parser.parse(blocks).valueOrNull!;
+      expect(receipt.items, hasLength(4));
+      expect(receipt.items[0].name, 'Agua 0.5');
+      expect(receipt.items[1].name, 'Chourico');
+      expect(receipt.items[2].name, 'TOSTA DE JAMON');
+      expect(receipt.items[3].name, 'TORTA DE QUESO');
+      expect(receipt.reportedTotal, const Money.fromCents(2170));
+      expect(receipt.hasDiscrepancy, isFalse);
+    });
+
+    test(
+        'mathematically catches an unrecognized TOTAL line + tender/change via '
+        'prefix-sum reconciliation without false positives on real dishes', () {
+      // Case 1: completely unrecognized summary word + cash tender & change
+      const garbledTotalBlocks = [
+        RawTextBlock(
+          text: '1 AGUA',
+          boundingBox: TextBoundingBox.fromLTWH(40, 80, 180, 28),
+        ),
+        RawTextBlock(
+          text: '2,00',
+          boundingBox: TextBoundingBox.fromLTWH(560, 80, 80, 28),
+        ),
+        RawTextBlock(
+          text: '1 CROQUETAS',
+          boundingBox: TextBoundingBox.fromLTWH(40, 118, 220, 28),
+        ),
+        RawTextBlock(
+          text: '8,50',
+          boundingBox: TextBoundingBox.fromLTWH(560, 118, 80, 28),
+        ),
+        RawTextBlock(
+          text: '1 PULPO',
+          boundingBox: TextBoundingBox.fromLTWH(40, 156, 180, 28),
+        ),
+        RawTextBlock(
+          text: '18,20',
+          boundingBox: TextBoundingBox.fromLTWH(560, 156, 80, 28),
+        ),
+        // Unrecognized garbled total word whose price == 2,00 + 8,50 + 18,20
+        RawTextBlock(
+          text: 'XYZ FIN',
+          boundingBox: TextBoundingBox.fromLTWH(40, 206, 180, 36),
+        ),
+        RawTextBlock(
+          text: '28,70',
+          boundingBox: TextBoundingBox.fromLTWH(550, 206, 90, 36),
+        ),
+        // Unrecognized tender & change lines (30,00 - 28,70 == 1,30)
+        RawTextBlock(
+          text: 'MET',
+          boundingBox: TextBoundingBox.fromLTWH(40, 250, 120, 26),
+        ),
+        RawTextBlock(
+          text: '30,00',
+          boundingBox: TextBoundingBox.fromLTWH(550, 250, 90, 26),
+        ),
+        RawTextBlock(
+          text: 'DEV',
+          boundingBox: TextBoundingBox.fromLTWH(40, 284, 120, 26),
+        ),
+        RawTextBlock(
+          text: '1,30',
+          boundingBox: TextBoundingBox.fromLTWH(560, 284, 80, 26),
+        ),
+      ];
+
+      final garbled = parser.parse(garbledTotalBlocks).valueOrNull!;
+      expect(garbled.items, hasLength(3));
+      expect(garbled.reportedTotal, const Money.fromCents(2870));
+      expect(garbled.hasDiscrepancy, isFalse);
+
+      // Case 2 (Safety check): two identical-price dishes with no TOTAL must
+      // BOTH be preserved!
+      const twoEqualDishes = [
+        RawTextBlock(
+          text: '1 PULPO',
+          boundingBox: TextBoundingBox.fromLTWH(40, 80, 180, 28),
+        ),
+        RawTextBlock(
+          text: '12,50',
+          boundingBox: TextBoundingBox.fromLTWH(560, 80, 80, 28),
+        ),
+        RawTextBlock(
+          text: '1 CALAMARES',
+          boundingBox: TextBoundingBox.fromLTWH(40, 118, 220, 28),
+        ),
+        RawTextBlock(
+          text: '12,50',
+          boundingBox: TextBoundingBox.fromLTWH(560, 118, 80, 28),
+        ),
+      ];
+      final safeEqual = parser.parse(twoEqualDishes).valueOrNull!;
+      expect(safeEqual.items, hasLength(2));
+      expect(safeEqual.itemsSubtotal, const Money.fromCents(2500));
+
+      // Case 3 (Safety check): 2,00 + 2,00 + TAPA 4,00 + TOTAL 8,00 must keep
+      // TAPA 4,00 because TOTAL 8,00 already reconciles all 3!
+      const additiveRealDish = [
+        RawTextBlock(
+          text: '1 AGUA',
+          boundingBox: TextBoundingBox.fromLTWH(40, 80, 160, 28),
+        ),
+        RawTextBlock(
+          text: '2,00',
+          boundingBox: TextBoundingBox.fromLTWH(560, 80, 80, 28),
+        ),
+        RawTextBlock(
+          text: '1 PAN',
+          boundingBox: TextBoundingBox.fromLTWH(40, 118, 160, 28),
+        ),
+        RawTextBlock(
+          text: '2,00',
+          boundingBox: TextBoundingBox.fromLTWH(560, 118, 80, 28),
+        ),
+        RawTextBlock(
+          text: '1 TAPA JAMON',
+          boundingBox: TextBoundingBox.fromLTWH(40, 156, 220, 28),
+        ),
+        RawTextBlock(
+          text: '4,00',
+          boundingBox: TextBoundingBox.fromLTWH(560, 156, 80, 28),
+        ),
+        RawTextBlock(
+          text: 'TOTAL',
+          boundingBox: TextBoundingBox.fromLTWH(40, 206, 140, 34),
+        ),
+        RawTextBlock(
+          text: '8,00',
+          boundingBox: TextBoundingBox.fromLTWH(560, 206, 80, 34),
+        ),
+      ];
+      final safeAdditive = parser.parse(additiveRealDish).valueOrNull!;
+      expect(safeAdditive.items, hasLength(3));
+      expect(safeAdditive.reportedTotal, const Money.fromCents(800));
+      expect(safeAdditive.hasDiscrepancy, isFalse);
+    });
   });
 
   group('SpanishReceiptParserStrategy — Error handling (never throws)', () {

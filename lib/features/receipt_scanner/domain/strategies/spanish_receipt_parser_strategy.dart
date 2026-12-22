@@ -225,9 +225,17 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
     '@',
     'IVA INCL',
     'GRACIAS',
+    'OBRIGADO',
+    'VOLTE SEMPRE',
     'COPIA',
     'DUPLICADO',
     'CLIENTE',
+    'CONTRIBUINTE',
+    'NIPC',
+    'FATURA',
+    'CONSULTA DE MESA',
+    'NAO SERVE DE FATURA',
+    'PROCESADO POR',
     'PROFORMA',
     'NO VALIDO',
     'CONSERVE',
@@ -244,12 +252,25 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
     'CUOTA ',
     'TIPO IVA',
     'DESGLOSE',
+    'RESUMO IVA',
+    'RESUMO DE IVA',
+    'INCIDENCIA',
+    'TAXA ',
+    'ISENTO',
     'IVA INCL',
     'I.V.A',
     'IMP. IVA',
     'TOTAL IVA',
     'TOTAL BASE',
+    'TOTAL TAX',
+    'TOTAL VAT',
     'TARJETA',
+    'CARTAO',
+    'MULTIBANCO',
+    'MB WAY',
+    'MBWAY',
+    'DEBITO',
+    'CREDITO',
     'VISA',
     'MASTERCARD',
     'AMEX',
@@ -258,21 +279,33 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
     'EFECTIVO',
     'METALICO',
     'CONTADO',
+    'NUMERARIO',
+    'DINHEIRO',
     'BIZUM',
     'ENTREGADO',
     'RECIBIDO',
     'PAGADO',
+    'PAGAMENTO',
+    'PAGO',
     'CAMBIO',
+    'TROCO',
     'A DEVOLVER',
     'DEVOLUCION',
+    'CASH',
+    'CHANGE',
+    'TENDERED',
+    'CARD',
+    'PAYMENT',
     'PROPINA',
     'GRACIAS',
+    'OBRIGADO',
     'COPIA CLIENTE',
     'OPERACION',
     'AUTORIZACION',
     'TERMINAL',
     'COMERCIO',
     'TOTAL ARTICULOS',
+    'TOTAL ARTIGOS',
     'TOTAL UDS',
     'TOTAL UNIDADES',
     'NUM. ARTICULOS',
@@ -286,6 +319,7 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
     'SUB-TOTAL',
     'SUB TOTAL',
     'SUMA PARCIAL',
+    'TOTAL PARCIAL',
     'PARCIAL',
     'TOTAL BRUTO',
     'IMPORTE BRUTO',
@@ -294,33 +328,94 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
 
   static const List<String> _discountKeywords = [
     'DESCUENTO',
+    'DESCONTO',
     'DTO',
     'DESC.',
     'PROMO',
     'PROMOCION',
+    'PROMOCAO',
     'CUPON',
     'VALE ',
     'AHORRO',
+    'POUPANCA',
     'BONIFICACION',
   ];
 
   static const List<String> _totalExactLabels = [
     'TOTAL',
+    'TOTAL GERAL',
     'TOTAL A PAGAR',
+    'TOTAL LIQUIDAR',
     'A PAGAR',
+    'PAGAR',
+    'VALOR TOTAL',
+    'VALOR A PAGAR',
     'IMPORTE TOTAL',
     'TOTAL IMPORTE',
+    'IMPORTE A PAGAR',
+    'IMPORTE',
     'TOTAL EUR',
     'TOTAL EUROS',
+    'EUR TOTAL',
     'TOTAL TICKET',
     'TOTAL FACTURA',
+    'TOTAL FATURA',
+    'TOTAL CONTA',
+    'TOTAL CUENTA',
+    'TOTAL COMPRA',
     'TOTAL CON IVA',
     'TOTAL IVA INCL',
     'TOTAL IVA INCLUIDO',
+    'TOTAL IVA INC',
     'TOTAL NETO',
+    'TOTAL LIQUIDO',
+    'LIQUIDO',
     'GRAN TOTAL',
-    'TOTAL COMPRA',
-    'TOTAL CUENTA',
+    'GRAND TOTAL',
+    'AMOUNT DUE',
+    'BALANCE DUE',
+    'MONTANT TOTAL',
+    'NET A PAYER',
+    'SOMA',
+    'SUMA',
+    'TOT',
+  ];
+
+  static const List<String> _summaryCueTokens = [
+    'TOTAL',
+    'TOT',
+    'SOMA',
+    'SUMA',
+    'PAGAR',
+    'PAGO',
+    'PAGAMENTO',
+    'CONTA',
+    'CUENTA',
+    'IMPORTE',
+    'VALOR',
+    'LIQUIDO',
+    'NETO',
+    'SUBTOTAL',
+    'BRUTO',
+    'EUR',
+    'EURO',
+    'EUROS',
+    'MB',
+    'MULTIBANCO',
+    'VISA',
+    'CARD',
+    'CASH',
+    'EFECTIVO',
+    'NUMERARIO',
+    'TARJETA',
+    'CARTAO',
+    'ENTREGADO',
+    'CAMBIO',
+    'TROCO',
+    'IVA',
+    'TAX',
+    'VAT',
+    'BASE',
   ];
 
   @override
@@ -412,18 +507,19 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
     final rows = clusterResult.rows;
     final medianHeight = clusterResult.medianHeight;
 
-    final items = <BillItem>[];
+    final candidates = <_CandidateParsedItem>[];
     String? merchantName;
     Money? reportedTotal;
     Money? earlyTotalFallback;
     Money? subtotalFallback;
+    Money? lastOrphanStandalonePrice;
     var detectedDiscountCents = 0;
     var mathVerifiedCount = 0;
     var orphanPriceRows = 0;
 
     var hasPassedHeader = false;
     var reachedFinalTotal = false;
-    var expectingTotalPriceOnNextRow = false;
+    var expectingTotalPriceRowsLeft = 0;
     String? pendingUnpricedName;
     double? pendingUnpricedY;
 
@@ -431,23 +527,31 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
       final rawRowText = row.joinedText;
       final normalizedFull = _normalizeForMatching(rawRowText);
 
-      // Capture a standalone price immediately below a bare `TOTAL` row.
-      if (expectingTotalPriceOnNextRow) {
-        expectingTotalPriceOnNextRow = false;
+      // Capture a standalone price within 2 rows below a bare `TOTAL` row
+      // (tolerating an intermediate `EUR` / currency-only row).
+      if (expectingTotalPriceRowsLeft > 0) {
         final standalone = _extractStandalonePrice(
           row,
           currencyCode: currencyCode,
         );
         if (standalone != null && !standalone.isNegative) {
           reportedTotal = standalone;
+          expectingTotalPriceRowsLeft = 0;
           continue;
         }
+        final isCurrencyOnly =
+            RegExp(r'^(?:EUR|EUROS?|€)$').hasMatch(normalizedFull);
+        expectingTotalPriceRowsLeft = isCurrencyOnly
+            ? expectingTotalPriceRowsLeft
+            : expectingTotalPriceRowsLeft - 1;
+        if (isCurrencyOnly) continue;
       }
 
       if (_isTableHeaderRow(normalizedFull)) {
         hasPassedHeader = true;
         pendingUnpricedName = null;
         pendingUnpricedY = null;
+        lastOrphanStandalonePrice = null;
         continue;
       }
 
@@ -459,7 +563,7 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
       // Capture merchant name near the top before headers/items/totals.
       if (merchantName == null &&
           !hasPassedHeader &&
-          items.isEmpty &&
+          candidates.isEmpty &&
           !reachedFinalTotal &&
           priceExtraction == null &&
           _looksLikeMerchantName(rawRowText, normalizedFull)) {
@@ -471,34 +575,43 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
           ? _normalizeForMatching(priceExtraction.remainingText)
           : normalizedFull;
 
-      // Detect printed TOTAL rows, while guarding against column header
-      // `TOTAL` before any items have been parsed!
+      // Detect printed TOTAL rows (including fuzzy OCR typos & spaced thermal
+      // fonts), while guarding against a column header `TOTAL` before items.
       if (_isTotalRow(labelBeforePrice)) {
         pendingUnpricedName = null;
         pendingUnpricedY = null;
 
-        if (items.isEmpty) {
+        if (candidates.isEmpty) {
           if (priceExtraction == null) {
             // Standalone `TOTAL` column header wrapped onto its own row.
             hasPassedHeader = true;
           } else if (!priceExtraction.price.isNegative) {
             earlyTotalFallback = priceExtraction.price;
           }
+          lastOrphanStandalonePrice = null;
           continue;
         }
 
         reachedFinalTotal = true;
         if (priceExtraction != null && !priceExtraction.price.isNegative) {
           reportedTotal = priceExtraction.price;
+          expectingTotalPriceRowsLeft = 0;
+        } else if (lastOrphanStandalonePrice != null &&
+            !lastOrphanStandalonePrice.isNegative) {
+          // Slight tilt placed the printed total price 1 row above `TOTAL`.
+          reportedTotal = lastOrphanStandalonePrice;
+          expectingTotalPriceRowsLeft = 1;
         } else {
-          expectingTotalPriceOnNextRow = true;
+          expectingTotalPriceRowsLeft = 2;
         }
+        lastOrphanStandalonePrice = null;
         continue;
       }
 
       if (_isSubtotalRow(labelBeforePrice)) {
         pendingUnpricedName = null;
         pendingUnpricedY = null;
+        lastOrphanStandalonePrice = null;
         if (priceExtraction != null && !priceExtraction.price.isNegative) {
           subtotalFallback = priceExtraction.price;
         }
@@ -508,6 +621,7 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
       if (_isNonItemSummaryRow(normalizedFull, labelBeforePrice)) {
         pendingUnpricedName = null;
         pendingUnpricedY = null;
+        lastOrphanStandalonePrice = null;
         continue;
       }
 
@@ -521,10 +635,12 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
       if (_isBoilerplateMetadataRow(rawRowText, normalizedFull)) {
         pendingUnpricedName = null;
         pendingUnpricedY = null;
+        lastOrphanStandalonePrice = null;
         continue;
       }
 
       if (priceExtraction == null) {
+        lastOrphanStandalonePrice = null;
         if (_looksLikePendingItemName(rawRowText, normalizedFull)) {
           pendingUnpricedName = _cleanDescription(rawRowText);
           pendingUnpricedY = row.anchorY;
@@ -542,6 +658,7 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
         detectedDiscountCents += linePrice.abs.cents;
         pendingUnpricedName = null;
         pendingUnpricedY = null;
+        lastOrphanStandalonePrice = null;
         continue;
       }
 
@@ -549,6 +666,7 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
       if (linePrice.isZero) {
         pendingUnpricedName = null;
         pendingUnpricedY = null;
+        lastOrphanStandalonePrice = null;
         continue;
       }
 
@@ -561,7 +679,7 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
         lineTotal: linePrice,
         pendingUnpricedName: canWrapPending ? pendingUnpricedName : null,
         allowMultiLineNameJoin:
-            canWrapPending && (items.isNotEmpty || hasPassedHeader),
+            canWrapPending && (candidates.isNotEmpty || hasPassedHeader),
         currencyCode: currencyCode,
       );
       pendingUnpricedName = null;
@@ -569,29 +687,57 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
 
       if (parsedLine == null) {
         orphanPriceRows += 1;
+        lastOrphanStandalonePrice =
+            priceExtraction.remainingText.trim().isEmpty ? linePrice : null;
         continue;
       }
 
+      lastOrphanStandalonePrice = null;
       if (parsedLine.mathVerified) {
         mathVerifiedCount += 1;
       }
 
-      items.add(
-        BillItem(
-          id: 'i_${items.length + 1}',
-          name: parsedLine.name,
-          quantity: parsedLine.quantity,
-          totalPrice: linePrice,
+      candidates.add(
+        _CandidateParsedItem(
+          item: BillItem(
+            id: 'i_${candidates.length + 1}',
+            name: parsedLine.name,
+            quantity: parsedLine.quantity,
+            totalPrice: linePrice,
+          ),
+          rawLabel: labelBeforePrice,
+          rowHeight: row.averageHeight,
+          hasSummaryCue: _hasSummaryOrPaymentCue(
+            parsedLine.name,
+            labelBeforePrice,
+          ),
         ),
       );
     }
 
+    if (candidates.isEmpty) {
+      return null;
+    }
+
+    // Mathematical post-parse reconciliation: proves and strips any undetected
+    // TOTAL / SUBTOTAL / payment echo line whose price equals the exact sum of
+    // preceding dishes so a receipt total is NEVER added as a dish!
+    final reconciled = _reconcileParsedCandidates(
+      candidates: candidates,
+      reportedTotal: reportedTotal ?? subtotalFallback ?? earlyTotalFallback,
+      detectedDiscountCents: detectedDiscountCents,
+      medianHeight: medianHeight,
+    );
+
+    final items = [
+      for (var i = 0; i < reconciled.items.length; i++)
+        reconciled.items[i].copyWith(id: 'i_${i + 1}'),
+    ];
     if (items.isEmpty) {
       return null;
     }
 
-    final resolvedTotal =
-        reportedTotal ?? subtotalFallback ?? earlyTotalFallback;
+    final resolvedTotal = reconciled.reportedTotal;
     final detectedDiscount = detectedDiscountCents > 0
         ? Money.fromCents(detectedDiscountCents, currencyCode: currencyCode)
         : null;
@@ -1229,23 +1375,38 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
   }
 
   bool _isTotalRow(String normalizedLabel) {
-    final cleaned = normalizedLabel
-        .replaceAll(RegExp('[():€*]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    final cleaned = _cleanSummaryLabel(normalizedLabel);
     if (cleaned.isEmpty) return false;
+
+    // Recognize grand-total phrases that mention included VAT FIRST so
+    // `TOTAL IVA INCLUIDO` / `TOTAL (IVA INCL.)` is never rejected by the
+    // bare `TOTAL IVA` tax-line exclusion below.
+    if (cleaned.contains('TOTAL') &&
+        (cleaned.contains('IVA INCL') ||
+            cleaned.contains('CON IVA') ||
+            cleaned.contains('IVA INC'))) {
+      return true;
+    }
+
     if (_isSubtotalRow(cleaned)) return false;
     if (cleaned.contains('ARTICULO') ||
+        cleaned.contains('ARTIGO') ||
         cleaned.contains('UNIDAD') ||
         cleaned.contains('UDS') ||
         cleaned.contains('LINEA') ||
         cleaned.contains('PRODUCTO') ||
         cleaned.contains('BASE') ||
         cleaned.contains('CAMBIO') ||
+        cleaned.contains('TROCO') ||
         cleaned.contains('DESCUENTO') ||
+        cleaned.contains('DESCONTO') ||
         cleaned.contains('DTO') ||
+        cleaned.contains('CUOTA') ||
+        cleaned.contains('IMPOSTO') ||
         cleaned == 'TOTAL IVA' ||
-        cleaned.startsWith('TOTAL IVA ')) {
+        cleaned.startsWith('TOTAL IVA ') ||
+        cleaned == 'TOTAL TAX' ||
+        cleaned == 'TOTAL VAT') {
       return false;
     }
 
@@ -1254,12 +1415,273 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
         return true;
       }
     }
+
+    // Fuzzy OCR typo match for `TOTAL` (e.g. `T0TAL`, `TOTAI`, `IOTAL`,
+    // `TOTA`, `TQTAL`, `TOTAL....`, `T O T A L`) without risking real dish
+    // names like `TORTA` or `TOSTA` (both Levenshtein distance >= 2).
+    final words = cleaned.split(' ');
+    if (words.isNotEmpty && words.length <= 4) {
+      final first = words.first;
+      if (_isFuzzyTotalWord(first)) {
+        return true;
+      }
+      if (words.length <= 3 && _isFuzzyTotalWord(words.last)) {
+        return true;
+      }
+    }
     return false;
   }
 
+  /// Cleans punctuation, collapses double-width thermal spacing (`T O T A L`
+  /// -> `TOTAL`), and heals OCR digit-for-letter confusions (`T0TAL` ->
+  /// `TOTAL`, `SUBT0TAL` -> `SUBTOTAL`) for summary/total keyword detection.
+  String _cleanSummaryLabel(String normalizedLabel) {
+    final collapsedSpacing = normalizedLabel.replaceAllMapped(
+      RegExp(r'\b(?:[A-Z0-9] ){2,}[A-Z0-9]\b'),
+      (m) => m.group(0)!.replaceAll(' ', ''),
+    );
+    final stripped = collapsedSpacing
+        .replaceAll(RegExp('[^A-Z0-9 ]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (stripped.isEmpty) return '';
+
+    final words = stripped.split(' ');
+    final healedWords = <String>[];
+    for (final word in words) {
+      healedWords.add(_healSummaryWord(word));
+    }
+    return healedWords.join(' ');
+  }
+
+  String _healSummaryWord(String word) {
+    if (word.length < 4) return word;
+    var letterCount = 0;
+    for (var i = 0; i < word.length; i++) {
+      final c = word.codeUnitAt(i);
+      if (c >= 65 && c <= 90) letterCount += 1;
+    }
+    if (letterCount < 2) return word;
+
+    final buf = StringBuffer();
+    for (var i = 0; i < word.length; i++) {
+      final ch = word[i];
+      buf.write(
+        switch (ch) {
+          '0' => 'O',
+          '1' => 'L',
+          '4' => 'A',
+          '5' => 'S',
+          '7' => 'T',
+          '8' => 'B',
+          _ => ch,
+        },
+      );
+    }
+    return buf.toString();
+  }
+
+  bool _isFuzzyTotalWord(String word) {
+    if (word == 'TOTAL') return true;
+    if (word.length < 4 || word.length > 6) return false;
+    if (!(word.startsWith('TOT') ||
+        word.endsWith('TAL') ||
+        word == 'TOTA')) {
+      return false;
+    }
+    return _levenshteinDistance(word, 'TOTAL') <= 1;
+  }
+
+  int _levenshteinDistance(String a, String b) {
+    if (a == b) return 0;
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+
+    var prev = List<int>.generate(b.length + 1, (i) => i);
+    var curr = List<int>.filled(b.length + 1, 0);
+
+    for (var i = 0; i < a.length; i++) {
+      curr[0] = i + 1;
+      for (var j = 0; j < b.length; j++) {
+        final cost = a.codeUnitAt(i) == b.codeUnitAt(j) ? 0 : 1;
+        curr[j + 1] = math.min(
+          math.min(curr[j] + 1, prev[j + 1] + 1),
+          prev[j] + cost,
+        );
+      }
+      final tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+    return prev[b.length];
+  }
+
+  bool _hasSummaryOrPaymentCue(String itemName, String rawLabel) {
+    final cleaned = _cleanSummaryLabel(
+      _normalizeForMatching('$rawLabel $itemName'),
+    );
+    if (cleaned.isEmpty) return false;
+    final tokens = cleaned.split(' ');
+    for (final token in tokens) {
+      if (_summaryCueTokens.contains(token) || _isFuzzyTotalWord(token)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Mathematical post-parse reconciler: guarantees that an undetected TOTAL,
+  /// SUBTOTAL, or payment echo line whose amount equals the sum of preceding
+  /// dishes is promoted to [reportedTotal] and NEVER kept as a bill item.
+  ({List<BillItem> items, Money? reportedTotal}) _reconcileParsedCandidates({
+    required List<_CandidateParsedItem> candidates,
+    required Money? reportedTotal,
+    required int detectedDiscountCents,
+    required double medianHeight,
+  }) {
+    final working = List<_CandidateParsedItem>.of(candidates);
+    var resolvedTotal = reportedTotal;
+
+    int sumCentsOf(List<_CandidateParsedItem> list) {
+      var sum = 0;
+      for (final c in list) {
+        sum += c.item.totalPrice.cents;
+      }
+      return sum;
+    }
+
+    // 0. If already reconciled to the exact cent against a detected total,
+    //    keep all dishes untouched.
+    if (resolvedTotal != null &&
+        (sumCentsOf(working) - detectedDiscountCents) == resolvedTotal.cents) {
+      return (
+        items: working.map((c) => c.item).toList(),
+        reportedTotal: resolvedTotal,
+      );
+    }
+
+    // 1. Duplicate total / card-payment echo right at the end (e.g. `CONTA`
+    //    or `MULTIBANCO` matching `reportedTotal`).
+    if (resolvedTotal != null && working.length >= 2) {
+      final lastCents = working.last.item.totalPrice.cents;
+      final sumWithoutLast =
+          sumCentsOf(working) - lastCents - detectedDiscountCents;
+      if (lastCents == resolvedTotal.cents &&
+          sumWithoutLast == resolvedTotal.cents) {
+        working.removeLast();
+        return (
+          items: working.map((c) => c.item).toList(),
+          reportedTotal: resolvedTotal,
+        );
+      }
+    }
+
+    // 2. Prefix-Sum Proof: find a line `k` whose price equals the exact sum
+    //    of all preceding dishes `0..k-1` (net or gross), catching any garbled
+    //    or foreign-language TOTAL line and stripping post-total tender/change.
+    if (working.length >= 2) {
+      var prefixSum = 0;
+      final prefixSums = <int>[];
+      for (final c in working) {
+        prefixSums.add(prefixSum);
+        prefixSum += c.item.totalPrice.cents;
+      }
+
+      for (var k = working.length - 1; k >= 1; k--) {
+        final cand = working[k];
+        final candCents = cand.item.totalPrice.cents;
+        final grossBefore = prefixSums[k];
+        final netBefore = grossBefore - detectedDiscountCents;
+        final matchesPrefix =
+            candCents == netBefore || candCents == grossBefore;
+        if (!matchesPrefix) continue;
+
+        final isProminent = cand.rowHeight >= medianHeight * 1.15;
+        final isLast = k == working.length - 1;
+
+        var trailingLooksLikePayment = true;
+        for (var t = k + 1; t < working.length; t++) {
+          final tail = working[t];
+          final tailCents = tail.item.totalPrice.cents;
+          final isEcho = tailCents == candCents;
+          final isTenderWithChange = t + 1 < working.length &&
+              tailCents >= candCents &&
+              (tailCents - candCents) == working[t + 1].item.totalPrice.cents;
+          final isChangeAfterTender = t > k + 1 &&
+              working[t - 1].item.totalPrice.cents >= candCents &&
+              (working[t - 1].item.totalPrice.cents - candCents) == tailCents;
+          if (!isEcho &&
+              !isTenderWithChange &&
+              !isChangeAfterTender &&
+              !tail.hasSummaryCue) {
+            trailingLooksLikePayment = false;
+            break;
+          }
+        }
+
+        final shouldTruncate = k >= 2
+            ? (resolvedTotal == null &&
+                    (isLast ||
+                        trailingLooksLikePayment ||
+                        cand.hasSummaryCue ||
+                        isProminent)) ||
+                (resolvedTotal != null && candCents == resolvedTotal.cents)
+            : (resolvedTotal == null &&
+                isLast &&
+                (cand.hasSummaryCue || isProminent));
+
+        if (shouldTruncate) {
+          resolvedTotal ??= cand.item.totalPrice;
+          return (
+            items: working.sublist(0, k).map((c) => c.item).toList(),
+            reportedTotal: resolvedTotal,
+          );
+        }
+      }
+    }
+
+    // 3. Exact Single-Item Discrepancy Pruner: if `reportedTotal` is known and
+    //    parsed items overshoot by the EXACT price of a single summary/subtotal
+    //    row still stuck inside `working`, remove that single spurious row!
+    if (resolvedTotal != null && working.length >= 2) {
+      final excessCents =
+          (sumCentsOf(working) - detectedDiscountCents) - resolvedTotal.cents;
+      if (excessCents > 0) {
+        var runningPrefix = 0;
+        final prefixes = <int>[];
+        for (final c in working) {
+          prefixes.add(runningPrefix);
+          runningPrefix += c.item.totalPrice.cents;
+        }
+        for (var k = working.length - 1; k >= 0; k--) {
+          final cand = working[k];
+          if (cand.item.totalPrice.cents != excessCents) continue;
+          final equalsPrefix = k >= 2 &&
+              (excessCents == prefixes[k] ||
+                  excessCents == (prefixes[k] - detectedDiscountCents));
+          if (cand.hasSummaryCue ||
+              cand.rowHeight >= medianHeight * 1.15 ||
+              excessCents == resolvedTotal.cents ||
+              equalsPrefix) {
+            working.removeAt(k);
+            break;
+          }
+        }
+      }
+    }
+
+    return (
+      items: working.map((c) => c.item).toList(),
+      reportedTotal: resolvedTotal,
+    );
+  }
+
   bool _isSubtotalRow(String normalizedLabel) {
+    final cleaned = _cleanSummaryLabel(normalizedLabel);
     for (final keyword in _subtotalKeywords) {
-      if (normalizedLabel.contains(keyword)) return true;
+      if (normalizedLabel.contains(keyword) || cleaned.contains(keyword)) {
+        return true;
+      }
     }
     return false;
   }
@@ -1458,4 +1880,18 @@ final class _ParsedLineItem {
   final String name;
   final int quantity;
   final bool mathVerified;
+}
+
+final class _CandidateParsedItem {
+  const _CandidateParsedItem({
+    required this.item,
+    required this.rawLabel,
+    required this.rowHeight,
+    required this.hasSummaryCue,
+  });
+
+  final BillItem item;
+  final String rawLabel;
+  final double rowHeight;
+  final bool hasSummaryCue;
 }
