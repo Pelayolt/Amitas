@@ -6,110 +6,255 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-/// Iconic geometric «A Mitas» monogram: two shifted semicircles split cleanly
-/// down the middle (*literally «a mitas»*) with a warm olive/mint spark dot.
+/// Iconic «A Mitas» ceramic plate logo matching the Espresso & Cream themed
+/// icon: a warm cream plate framing one giant portion with a big fork and
+/// three tiny portions with a miniature fork.
 ///
-/// Drawn with `CustomPainter` (0 KB asset overhead, 100 % offline crisp at any
-/// DPI, mirrored as inline SVG on `/web_guest`).
+/// Drawn with `CustomPainter` (0 KB asset overhead, razor-sharp at any DPI,
+/// mirrored identically as inline SVG on `/web_guest`).
 class AmitasMark extends StatelessWidget {
   /// Creates an [AmitasMark].
   const AmitasMark({
-    this.size = 30,
-    this.primaryColor,
-    this.secondaryColor,
-    this.sparkColor,
+    this.size = 32,
+    this.plateColor,
+    this.inkColor,
     super.key,
   });
 
   /// Square visual dimension in logical pixels.
   final double size;
 
-  /// Upper-left half color (defaults to brand Vermut).
-  final Color? primaryColor;
+  /// Background cream plate color (defaults to [AppTheme.logoCream]).
+  final Color? plateColor;
 
-  /// Lower-right half color (defaults to active ink).
-  final Color? secondaryColor;
-
-  /// Accent dot color (defaults to active success green).
-  final Color? sparkColor;
+  /// Foreground espresso color for slices, ring, and forks (defaults to
+  /// [AppTheme.logoEspresso]).
+  final Color? inkColor;
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.amitasColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final resolvedPlate =
+        plateColor ?? (isDark ? const Color(0xFFEFE3D7) : AppTheme.logoCream);
+    final resolvedInk = inkColor ?? AppTheme.logoEspresso;
+
     return SizedBox(
       width: size,
       height: size,
       child: CustomPaint(
-        painter: _AmitasMarkPainter(
-          primary: primaryColor ?? colors.vermut,
-          secondary: secondaryColor ?? colors.ink,
-          spark: sparkColor ?? colors.success,
+        painter: _AmitasPlateLogoPainter(
+          plateColor: resolvedPlate,
+          inkColor: resolvedInk,
         ),
       ),
     );
   }
 }
 
-class _AmitasMarkPainter extends CustomPainter {
-  const _AmitasMarkPainter({
-    required this.primary,
-    required this.secondary,
-    required this.spark,
+class _AmitasPlateLogoPainter extends CustomPainter {
+  const _AmitasPlateLogoPainter({
+    required this.plateColor,
+    required this.inkColor,
   });
 
-  final Color primary;
-  final Color secondary;
-  final Color spark;
+  final Color plateColor;
+  final Color inkColor;
+
+  // Built once lazily for 0 allocation overhead across repaints.
+  static final Path _bigSlice = _roundedWedgePath(
+    cx: 35.3,
+    cy: 36,
+    radius: 23.2,
+    startDeg: 45,
+    endDeg: 315,
+    innerCorner: 2.4,
+    outerCorner: 1.95,
+  );
+  static final Path _topSlice = _roundedWedgePath(
+    cx: 38.2,
+    cy: 36,
+    radius: 21.3,
+    startDeg: -42.5,
+    endDeg: -17.5,
+    innerCorner: 1.6,
+    outerCorner: 1.4,
+  );
+  static final Path _midSlice = _roundedWedgePath(
+    cx: 38.2,
+    cy: 36,
+    radius: 21.3,
+    startDeg: -12.5,
+    endDeg: 12.5,
+    innerCorner: 1.6,
+    outerCorner: 1.4,
+  );
+  static final Path _botSlice = _roundedWedgePath(
+    cx: 38.2,
+    cy: 36,
+    radius: 21.3,
+    startDeg: 17.5,
+    endDeg: 42.5,
+    innerCorner: 1.6,
+    outerCorner: 1.4,
+  );
+  static final Path _forkPath = _buildForkPath();
 
   @override
   void paint(Canvas canvas, Size size) {
-    final r = size.shortestSide * 0.40;
-    final center = Offset(size.width / 2, size.height / 2);
-    final shift = size.shortestSide * 0.085;
-
-    final leftCenter = Offset(center.dx - shift, center.dy - shift * 0.55);
-    final rightCenter = Offset(center.dx + shift, center.dy + shift * 0.55);
-
-    final primaryPaint = Paint()
-      ..color = primary
-      ..style = PaintingStyle.fill;
-    final secondaryPaint = Paint()
-      ..color = secondary
-      ..style = PaintingStyle.fill;
-    final sparkPaint = Paint()
-      ..color = spark
-      ..style = PaintingStyle.fill;
-
-    // Upper-left semicircle (cut at -45 deg / 135 deg)
+    final scale = size.shortestSide / 72.0;
     canvas
-      ..drawArc(
-        Rect.fromCircle(center: leftCenter, radius: r),
-        3 * math.pi / 4,
-        math.pi,
-        true,
-        primaryPaint,
-      )
-      // Lower-right semicircle shifted symmetrically
-      ..drawArc(
-        Rect.fromCircle(center: rightCenter, radius: r),
-        -math.pi / 4,
-        math.pi,
-        true,
-        secondaryPaint,
-      )
-      // Subtle spark dot at the upper-right split vertex
+      ..save()
+      ..scale(scale, scale)
+      // 1. Warm cream ceramic plate circle
       ..drawCircle(
-        Offset(center.dx + r * 0.82, center.dy - r * 0.72),
-        size.shortestSide * 0.095,
-        sparkPaint,
-      );
+        const Offset(36, 36),
+        35.5,
+        Paint()
+          ..color = plateColor
+          ..style = PaintingStyle.fill,
+      )
+      // 2. Crisp recessed plate well ring
+      ..drawCircle(
+        const Offset(36, 36),
+        27.6,
+        Paint()
+          ..color = inkColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      )
+      // 3. Asymmetric pie portions (1 giant + 3 tiny with tonal espresso steps)
+      ..drawPath(_bigSlice, Paint()..color = inkColor)
+      ..drawPath(_topSlice, Paint()..color = inkColor.withAlpha(184))
+      ..drawPath(_midSlice, Paint()..color = inkColor.withAlpha(128))
+      ..drawPath(_botSlice, Paint()..color = inkColor.withAlpha(209));
+
+    // 4. Big fork on giant slice with crisp cream cutout halo
+    _drawFork(
+      canvas,
+      dx: 23.4,
+      dy: 43.5,
+      angleDeg: 36,
+      forkScale: 0.99,
+      haloStrokeWidth: 2.3,
+    );
+
+    // 5. Tiny fork on right-hand slices with crisp cream cutout halo
+    _drawFork(
+      canvas,
+      dx: 55.2,
+      dy: 40.6,
+      angleDeg: -42,
+      forkScale: 0.47,
+      haloStrokeWidth: 3.3,
+    );
+
+    canvas.restore();
+  }
+
+  void _drawFork(
+    Canvas canvas, {
+    required double dx,
+    required double dy,
+    required double angleDeg,
+    required double forkScale,
+    required double haloStrokeWidth,
+  }) {
+    canvas
+      ..save()
+      ..translate(dx, dy)
+      ..rotate(angleDeg * math.pi / 180)
+      ..scale(forkScale, forkScale)
+      ..drawPath(
+        _forkPath,
+        Paint()
+          ..color = plateColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = haloStrokeWidth
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round,
+      )
+      ..drawPath(
+        _forkPath,
+        Paint()
+          ..color = inkColor
+          ..style = PaintingStyle.fill,
+      )
+      ..restore();
+  }
+
+  static Offset _polar(double cx, double cy, double r, double deg) {
+    final rad = deg * math.pi / 180;
+    return Offset(cx + r * math.cos(rad), cy + r * math.sin(rad));
+  }
+
+  static Path _roundedWedgePath({
+    required double cx,
+    required double cy,
+    required double radius,
+    required double startDeg,
+    required double endDeg,
+    required double innerCorner,
+    required double outerCorner,
+  }) {
+    final sweep = ((endDeg - startDeg) % 360 + 360) % 360;
+    final outerInsetDeg = (outerCorner / radius) * (180 / math.pi);
+    final aStart = startDeg + outerInsetDeg;
+    final arcSweepRad = (sweep - (2 * outerInsetDeg)) * math.pi / 180;
+
+    final i1 = _polar(cx, cy, innerCorner, startDeg);
+    final i2 = _polar(cx, cy, innerCorner, endDeg);
+    final r1 = _polar(cx, cy, radius - outerCorner, startDeg);
+    final r2 = _polar(cx, cy, radius - outerCorner, endDeg);
+    final c1 = _polar(cx, cy, radius, aStart);
+    final k1 = _polar(cx, cy, radius, startDeg);
+    final k2 = _polar(cx, cy, radius, endDeg);
+
+    return Path()
+      ..moveTo(i1.dx, i1.dy)
+      ..lineTo(r1.dx, r1.dy)
+      ..quadraticBezierTo(k1.dx, k1.dy, c1.dx, c1.dy)
+      ..arcTo(
+        Rect.fromCircle(center: Offset(cx, cy), radius: radius),
+        aStart * math.pi / 180,
+        arcSweepRad,
+        false,
+      )
+      ..quadraticBezierTo(k2.dx, k2.dy, r2.dx, r2.dy)
+      ..lineTo(i2.dx, i2.dy)
+      ..quadraticBezierTo(cx, cy, i1.dx, i1.dy)
+      ..close();
+  }
+
+  static Path _buildForkPath() {
+    return Path()
+      ..moveTo(0, 16.4)
+      ..cubicTo(-1.55, 16.4, -2.25, 15.2, -2.12, 13.3)
+      ..cubicTo(-1.96, 10.3, -1.25, 5.2, -1.04, 1.6)
+      ..cubicTo(-0.96, -0.1, -3.2, -1, -3.72, -3.3)
+      ..cubicTo(-3.98, -4.5, -3.9, -7.6, -3.8, -13.6)
+      ..cubicTo(-3.77, -14.8, -2.55, -14.8, -2.51, -13.6)
+      ..lineTo(-2.41, -6.5)
+      ..cubicTo(-2.39, -5.65, -1.65, -5.65, -1.63, -6.5)
+      ..lineTo(-1.57, -14.4)
+      ..cubicTo(-1.54, -15.6, -0.34, -15.6, -0.31, -14.4)
+      ..lineTo(-0.29, -6.4)
+      ..cubicTo(-0.28, -5.55, 0.28, -5.55, 0.29, -6.4)
+      ..lineTo(0.31, -14.4)
+      ..cubicTo(0.34, -15.6, 1.54, -15.6, 1.57, -14.4)
+      ..lineTo(1.63, -6.5)
+      ..cubicTo(1.65, -5.65, 2.39, -5.65, 2.41, -6.5)
+      ..lineTo(2.51, -13.6)
+      ..cubicTo(2.55, -14.8, 3.77, -14.8, 3.8, -13.6)
+      ..cubicTo(3.9, -7.6, 3.98, -4.5, 3.72, -3.3)
+      ..cubicTo(3.2, -1, 0.96, -0.1, 1.04, 1.6)
+      ..cubicTo(1.25, 5.2, 1.96, 10.3, 2.12, 13.3)
+      ..cubicTo(2.25, 15.2, 1.55, 16.4, 0, 16.4)
+      ..close();
   }
 
   @override
-  bool shouldRepaint(_AmitasMarkPainter oldDelegate) =>
-      oldDelegate.primary != primary ||
-      oldDelegate.secondary != secondary ||
-      oldDelegate.spark != spark;
+  bool shouldRepaint(_AmitasPlateLogoPainter oldDelegate) =>
+      oldDelegate.plateColor != plateColor || oldDelegate.inkColor != inkColor;
 }
 
 /// Option descriptor for [SlidingPillSwitcher].
@@ -288,7 +433,7 @@ class DashedCircleButton extends StatelessWidget {
           child: CustomPaint(
             painter: _DashedCirclePainter(
               color: colors.vermut.withAlpha(170),
-              fillColor: colors.vermutSoft.withAlpha(110),
+              fillColor: colors.vermutSoft.withAlpha(140),
             ),
             child: Center(
               child: Icon(icon, color: colors.vermut, size: 24),
@@ -489,8 +634,8 @@ class _TicketSerratedPainter extends CustomPainter {
       oldDelegate.backdropColor != backdropColor;
 }
 
-/// Compact 1-tap Sun/Moon pill toggling between Light («Papel de Mesa») and
-/// Dark («Bistró Nocturno») themes.
+/// Compact 1-tap Sun/Moon pill toggling between Light («Crema de Mesa») and
+/// Dark («Espresso Nocturno») themes.
 class ThemeToggleButton extends StatelessWidget {
   /// Creates a [ThemeToggleButton].
   const ThemeToggleButton({super.key});
@@ -504,7 +649,7 @@ class ThemeToggleButton extends StatelessWidget {
     final colors = context.amitasColors;
 
     return IconButton(
-      tooltip: isDark ? 'Modo día (Papel de Mesa)' : 'Modo noche (Bistró)',
+      tooltip: isDark ? 'Modo día (Crema de Mesa)' : 'Modo noche (Espresso)',
       onPressed: () {
         HapticFeedback.lightImpact();
         cubit.toggle(Theme.of(context).brightness);

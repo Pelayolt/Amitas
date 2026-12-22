@@ -924,11 +924,11 @@ class _FloatingSummaryDock extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.amitasColors;
     final isBalanced = summary.isFullyAssigned;
-    final ctaBg = isBalanced ? colors.success : colors.vermut;
-    final ctaFg =
-        Theme.of(context).brightness == Brightness.dark && isBalanced
-            ? const Color(0xFF0A1F16)
-            : Colors.white;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final ctaBg = isBalanced ? colors.success : colors.accentOnDark;
+    final ctaFg = isBalanced
+        ? (isDark ? const Color(0xFF0A1F16) : Colors.white)
+        : colors.onAccentOnDark;
 
     return SafeArea(
       top: false,

@@ -94,7 +94,7 @@ class _InviteTableQrSheetBody extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    const AmitasMark(size: 32),
+                    const AmitasMark(size: 36),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -172,10 +172,10 @@ class _InviteTableQrSheetBody extends StatelessWidget {
                           child: Container(
                             padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFFFFDF9),
+                              color: const Color(0xFFFCF9F5),
                               borderRadius: BorderRadius.circular(24),
                               border: Border.all(
-                                color: const Color(0xFFE2D9C8),
+                                color: const Color(0xFFD9CBC0),
                               ),
                               boxShadow: [
                                 BoxShadow(
@@ -191,7 +191,7 @@ class _InviteTableQrSheetBody extends StatelessWidget {
                                 QrImageView(
                                   data: link.urlString,
                                   size: 188,
-                                  backgroundColor: const Color(0xFFFFFDF9),
+                                  backgroundColor: const Color(0xFFFCF9F5),
                                   eyeStyle: const QrEyeStyle(
                                     eyeShape: QrEyeShape.circle,
                                     color: AppTheme.atlanticInk,
@@ -211,7 +211,7 @@ class _InviteTableQrSheetBody extends StatelessWidget {
                                     vertical: 4,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFF6F1E7),
+                                    color: const Color(0xFFEFE5DB),
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(

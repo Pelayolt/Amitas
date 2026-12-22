@@ -41,8 +41,8 @@ class ReceiptCapturePage extends StatelessWidget {
             title: const Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                AmitasMark(size: 28),
-                SizedBox(width: 9),
+                AmitasMark(),
+                SizedBox(width: 10),
                 Text('A Mitas'),
               ],
             ),
@@ -157,7 +157,7 @@ class ReceiptCapturePage extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const AmitasMark(size: 56),
+                        const AmitasMark(size: 64),
                         const SizedBox(height: 22),
                         SizedBox(
                           width: 28,
@@ -293,7 +293,7 @@ class _InitialCaptureView extends StatelessWidget {
                             Icon(
                               Icons.bolt_rounded,
                               size: 14,
-                              color: colors.vermut,
+                              color: colors.accentOnDark,
                             ),
                             const SizedBox(width: 4),
                             Text(
@@ -332,7 +332,7 @@ class _InitialCaptureView extends StatelessWidget {
                   ),
                   const SizedBox(height: 22),
                   Material(
-                    color: colors.vermut,
+                    color: colors.accentOnDark,
                     borderRadius: BorderRadius.circular(22),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(22),
@@ -351,20 +351,20 @@ class _InitialCaptureView extends StatelessWidget {
                             Container(
                               padding: const EdgeInsets.all(7),
                               decoration: BoxDecoration(
-                                color: Colors.white.withAlpha(42),
+                                color: colors.onAccentOnDark.withAlpha(24),
                                 shape: BoxShape.circle,
                               ),
                               child: Icon(
                                 Icons.camera_alt_rounded,
                                 size: 20,
-                                color: colors.onVermut,
+                                color: colors.onAccentOnDark,
                               ),
                             ),
                             const SizedBox(width: 12),
                             Text(
                               'Hacer foto al ticket',
                               style: TextStyle(
-                                color: colors.onVermut,
+                                color: colors.onAccentOnDark,
                                 fontSize: 16.5,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -0.2,

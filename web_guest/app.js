@@ -15,16 +15,16 @@ import {
 } from './storage.js';
 
 const AVATAR_COLORS = [
-  '#CF4221',
-  '#1F6E8C',
-  '#1E7A56',
-  '#C7821A',
-  '#7B4B94',
-  '#C43E6B',
-  '#3563C2',
-  '#0D8A8A',
-  '#6E8B2B',
-  '#8C5A3C',
+  '#5C3828',
+  '#9E5B34',
+  '#2F6F54',
+  '#35627A',
+  '#B57C2A',
+  '#7C485B',
+  '#6B7536',
+  '#A84A3B',
+  '#5A527A',
+  '#7E5C45',
 ];
 
 const DEMO_COMPACT_BILL = {

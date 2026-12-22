@@ -42,7 +42,7 @@ class UserProfileOnboardingPage extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Center(child: AmitasMark(size: 42)),
+                    const Center(child: AmitasMark(size: 54)),
                     const SizedBox(height: 12),
                     Text(
                       '¿Cómo te llamas en la mesa?',

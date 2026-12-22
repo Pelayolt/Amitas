@@ -28,8 +28,8 @@ class BillSummaryCard extends StatelessWidget {
 
   static const Color _paper = AppTheme.boutiquePaper;
   static const Color _ink = AppTheme.atlanticInk;
-  static const Color _mutedInk = Color(0xFF556270);
-  static const Color _rule = Color(0xFFE2D9C8);
+  static const Color _mutedInk = Color(0xFF765E53);
+  static const Color _rule = Color(0xFFDDD0C4);
   static const Color _vermut = AppTheme.brandSeed;
   static const Color _olive = AppTheme.balancedGreen;
   static const Color _amber = AppTheme.pendingAmber;
@@ -65,17 +65,16 @@ class BillSummaryCard extends StatelessWidget {
                   Row(
                     children: [
                       const AmitasMark(
-                        size: 24,
-                        primaryColor: Color(0xFFF2643D),
-                        secondaryColor: Color(0xFFFAF6EE),
-                        sparkColor: Color(0xFF34D399),
+                        size: 30,
+                        plateColor: AppTheme.logoCream,
+                        inkColor: AppTheme.logoEspresso,
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 9),
                       const Text(
                         'A MITAS',
                         style: TextStyle(
-                          color: Color(0xCCFAF6EE),
-                          fontSize: 11,
+                          color: Color(0xDDF6EFE7),
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 1.6,
                         ),
@@ -84,7 +83,7 @@ class BillSummaryCard extends StatelessWidget {
                       Text(
                         _formatDate(bill.createdAt),
                         style: const TextStyle(
-                          color: Color(0xBBFAF6EE),
+                          color: Color(0xBBF6EFE7),
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
@@ -99,7 +98,7 @@ class BillSummaryCard extends StatelessWidget {
                         child: Text(
                           bill.title.trim().isEmpty ? 'Cuenta' : bill.title,
                           style: const TextStyle(
-                            color: Color(0xFFFFFDF9),
+                            color: Color(0xFFFCF9F5),
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.5,
@@ -113,7 +112,7 @@ class BillSummaryCard extends StatelessWidget {
                           vertical: 6,
                         ),
                         decoration: BoxDecoration(
-                          color: _vermut,
+                          color: const Color(0xFFF0E4D8),
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
@@ -121,7 +120,7 @@ class BillSummaryCard extends StatelessWidget {
                           style: AppTheme.tabularPriceStyle(
                             const TextStyle(fontSize: 15),
                             fontWeight: FontWeight.w800,
-                            color: Colors.white,
+                            color: _ink,
                           ),
                         ),
                       ),
@@ -190,7 +189,7 @@ class BillSummaryCard extends StatelessWidget {
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFCF0DD),
+                        color: const Color(0xFFF6E9D8),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
@@ -215,7 +214,7 @@ class BillSummaryCard extends StatelessWidget {
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(999),
                             border: Border.all(color: _olive, width: 1.6),
-                            color: const Color(0xFFE2F4EC),
+                            color: const Color(0xFFE2EFE7),
                           ),
                           child: const Row(
                             mainAxisSize: MainAxisSize.min,
@@ -246,10 +245,9 @@ class BillSummaryCard extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       AmitasMark(
-                        size: 14,
-                        primaryColor: _vermut,
-                        secondaryColor: _ink,
-                        sparkColor: _olive,
+                        size: 18,
+                        plateColor: AppTheme.logoCream,
+                        inkColor: AppTheme.logoEspresso,
                       ),
                       SizedBox(width: 6),
                       Text(

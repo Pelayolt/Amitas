@@ -1,45 +1,45 @@
 :root {
-  /* «Sobremesa Atlántica» — Light: Papel de Mesa */
-  --brand: #cf4221;
-  --brand-soft: #fceae5;
-  --on-brand: #fffdf9;
-  --green: #1e7a56;
-  --green-soft: #e2f4ec;
+  /* «Café & Crema» — Light: Crema de Mesa */
+  --brand: #6b422e;
+  --brand-soft: #eadfd5;
+  --on-brand: #fcf9f5;
+  --green: #2c6e4f;
+  --green-soft: #e2efe7;
   --on-green: #ffffff;
-  --amber: #b86b14;
-  --amber-soft: #fcf0dd;
-  --bg: #f6f1e7;
-  --surface: #fffdf9;
-  --inset: #ece5d8;
-  --border: #e2d9c8;
-  --text: #112233;
-  --muted: #556270;
-  --dock-bg: #112233;
-  --dock-text: #fffdf9;
-  --dock-muted: rgba(255, 253, 249, 0.72);
+  --amber: #9e6220;
+  --amber-soft: #f6e9d8;
+  --bg: #f3ece4;
+  --surface: #fcf9f5;
+  --inset: #e8ded5;
+  --border: #d9cbc0;
+  --text: #362119;
+  --muted: #765e53;
+  --dock-bg: #3e261d;
+  --dock-text: #f6efe7;
+  --dock-muted: rgba(246, 239, 231, 0.74);
   --radius: 20px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* «Sobremesa Atlántica» — Dark: Bistró Nocturno */
-    --brand: #f2643d;
-    --brand-soft: #3a1f18;
-    --on-brand: #121110;
-    --green: #34d399;
-    --green-soft: #133328;
+    /* «Café & Crema» — Dark: Espresso Nocturno */
+    --brand: #d6ac86;
+    --brand-soft: #3a2b22;
+    --on-brand: #1c120d;
+    --green: #52c28e;
+    --green-soft: #193326;
     --on-green: #0a1f16;
-    --amber: #f5b041;
-    --amber-soft: #362814;
-    --bg: #121110;
-    --surface: #1c1a18;
-    --inset: #262320;
-    --border: #322e29;
-    --text: #f5f0e6;
-    --muted: #9e968b;
-    --dock-bg: #262320;
-    --dock-text: #f5f0e6;
-    --dock-muted: rgba(245, 240, 230, 0.72);
+    --amber: #e6ae58;
+    --amber-soft: #382816;
+    --bg: #16110e;
+    --surface: #221a16;
+    --inset: #2e241e;
+    --border: #40322a;
+    --text: #f4ece4;
+    --muted: #b39e90;
+    --dock-bg: #2b201a;
+    --dock-text: #f4ece4;
+    --dock-muted: rgba(244, 236, 228, 0.74);
   }
 }
 
