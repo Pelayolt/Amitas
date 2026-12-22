@@ -117,9 +117,8 @@ void main() {
       );
       // Simulate ML Kit emitting the entire left column first and the right
       // column prices afterwards in reversed order.
-      final leftBlocks = original
-          .where((b) => b.boundingBox.left < 400)
-          .toList();
+      final leftBlocks =
+          original.where((b) => b.boundingBox.left < 400).toList();
       final rightBlocks = original
           .where((b) => b.boundingBox.left >= 400)
           .toList()
@@ -734,6 +733,163 @@ void main() {
       expect(safeAdditive.items, hasLength(3));
       expect(safeAdditive.reportedTotal, const Money.fromCents(800));
       expect(safeAdditive.hasDiscrepancy, isFalse);
+    });
+
+    test(
+        'parses real Salamanca Barcelona Catalan receipt fixture (with '
+        '1-digit OCR unit price typo 5,65->5,85) to exact 218,55 EUR', () {
+      const blocks = [
+        RawTextBlock(
+          text: 'SALAMANCA',
+          boundingBox:
+              TextBoundingBox(left: 143, top: 106, right: 329, bottom: 138),
+          angle: 0.9,
+        ),
+        RawTextBlock(
+          text: 'Descripció',
+          boundingBox:
+              TextBoundingBox(left: 67, top: 430, right: 153, bottom: 448),
+        ),
+        RawTextBlock(
+          text: 'Quant Preu Import',
+          boundingBox:
+              TextBoundingBox(left: 243, top: 432, right: 405, bottom: 448),
+          angle: 0.7,
+        ),
+        RawTextBlock(
+          text: 'PAN',
+          boundingBox:
+              TextBoundingBox(left: 65, top: 479, right: 100, bottom: 493),
+        ),
+        RawTextBlock(
+          text: '10,00 1,95 19,50',
+          boundingBox:
+              TextBoundingBox(left: 267, top: 481, right: 410, bottom: 496),
+        ),
+        RawTextBlock(
+          text: 'PAELLA DE MARISCo',
+          boundingBox:
+              TextBoundingBox(left: 64, top: 503, right: 242, bottom: 518),
+        ),
+        RawTextBlock(
+          text: '8,00 17,95 143,60',
+          boundingBox:
+              TextBoundingBox(left: 267, top: 504, right: 415, bottom: 519),
+        ),
+        RawTextBlock(
+          text: 'PULPO FERA',
+          boundingBox:
+              TextBoundingBox(left: 63, top: 524, right: 174, bottom: 542),
+          angle: 0.5,
+        ),
+        RawTextBlock(
+          text: '1,00 19,90 19,90',
+          boundingBox:
+              TextBoundingBox(left: 268, top: 527, right: 412, bottom: 543),
+        ),
+        RawTextBlock(
+          text: 'AGUA LITRO',
+          boundingBox:
+              TextBoundingBox(left: 63, top: 552, right: 170, bottom: 566),
+        ),
+        RawTextBlock(
+          text: '2,00',
+          boundingBox:
+              TextBoundingBox(left: 267, top: 551, right: 299, bottom: 567),
+        ),
+        RawTextBlock(
+          text: '2,65 5,30',
+          boundingBox:
+              TextBoundingBox(left: 326, top: 551, right: 412, bottom: 566),
+        ),
+        RawTextBlock(
+          text: 'CERVEZA 300',
+          boundingBox:
+              TextBoundingBox(left: 63, top: 574, right: 174, bottom: 590),
+          angle: -1.5,
+        ),
+        RawTextBlock(
+          text: '2,00',
+          boundingBox:
+              TextBoundingBox(left: 267, top: 575, right: 299, bottom: 590),
+        ),
+        RawTextBlock(
+          text: '2,55 5,10',
+          boundingBox:
+              TextBoundingBox(left: 326, top: 575, right: 411, bottom: 590),
+        ),
+        RawTextBlock(
+          text: 'CERVEZA 500',
+          boundingBox:
+              TextBoundingBox(left: 62, top: 599, right: 174, bottom: 615),
+          angle: -0.5,
+        ),
+        RawTextBlock(
+          text: '4,00',
+          boundingBox:
+              TextBoundingBox(left: 267, top: 599, right: 299, bottom: 614),
+        ),
+        RawTextBlock(
+          text: '5,85 22,60',
+          boundingBox:
+              TextBoundingBox(left: 327, top: 599, right: 415, bottom: 614),
+        ),
+        RawTextBlock(
+          text: 'COCA COLA',
+          boundingBox:
+              TextBoundingBox(left: 62, top: 623, right: 162, bottom: 639),
+          angle: -1.1,
+        ),
+        RawTextBlock(
+          text: '1,00 2,55 2,55',
+          boundingBox:
+              TextBoundingBox(left: 268, top: 622, right: 414, bottom: 638),
+        ),
+        RawTextBlock(
+          text: 'Base Imp',
+          boundingBox:
+              TextBoundingBox(left: 151, top: 669, right: 223, bottom: 686),
+        ),
+        RawTextBlock(
+          text: '%NA',
+          boundingBox:
+              TextBoundingBox(left: 254, top: 668, right: 293, bottom: 683),
+        ),
+        RawTextBlock(
+          text: 'VA',
+          boundingBox:
+              TextBoundingBox(left: 341, top: 668, right: 366, bottom: 682),
+        ),
+        RawTextBlock(
+          text: '198,68',
+          boundingBox:
+              TextBoundingBox(left: 152, top: 695, right: 204, bottom: 711),
+        ),
+        RawTextBlock(
+          text: '10,00',
+          boundingBox:
+              TextBoundingBox(left: 256, top: 693, right: 296, bottom: 709),
+        ),
+        RawTextBlock(
+          text: '19,87',
+          boundingBox:
+              TextBoundingBox(left: 342, top: 693, right: 382, bottom: 710),
+        ),
+        RawTextBlock(
+          text: 'Total: 218.55',
+          boundingBox:
+              TextBoundingBox(left: 242, top: 735, right: 397, bottom: 756),
+        ),
+      ];
+
+      final receipt = parser.parse(blocks).valueOrNull!;
+      expect(receipt.merchantName, 'SALAMANCA');
+      expect(receipt.items, hasLength(7));
+      expect(receipt.items[5].name, 'CERVEZA 500');
+      expect(receipt.items[5].quantity, 4);
+      expect(receipt.items[5].totalPrice, const Money.fromCents(2260));
+      expect(receipt.reportedTotal, const Money.fromCents(21855));
+      expect(receipt.hasDiscrepancy, isFalse);
     });
   });
 

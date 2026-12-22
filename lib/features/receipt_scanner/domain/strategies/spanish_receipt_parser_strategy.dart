@@ -148,7 +148,7 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
   );
 
   static final RegExp _tableOrTicketNumberRegex = RegExp(
-    r'\b(?:MESA|TICKET|FACTURA|COMANDA|PEDIDO|CAJA|TPV|COMENSAL(?:ES)?|PAX|DOC|SERIE)\s*[:#./-]?\s*[A-Z0-9/-]*\d',
+    r'\b(?:MESA|TAULA|TICKET|FACTURA|FATURA|FRA|COMANDA|PEDIDO|CAJA|TPV|COMENSAL(?:ES|S)?|PAX|DOC|SERIE)\s*[:#./-]?\s*[A-Z0-9/-]*\d',
     caseSensitive: false,
   );
 
@@ -158,18 +158,22 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
 
   static const List<String> _tableHeaderKeywords = [
     'CANT',
+    'QUANT',
     'UD',
     'UDS',
     'UNID',
     'CONCEPTO',
     'DESCRIPCION',
+    'DESCRIPCIO',
     'ARTICULO',
     'PRODUCTO',
     'P.UNIT',
     'P.U',
     'PVP',
     'PRECIO',
+    'PREU',
     'IMPORTE',
+    'IMPORT',
     'TOTAL',
     'IVA',
   ];
@@ -216,10 +220,15 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
     'RUA ',
     'PASEO ',
     'FECHA',
+    'DATA:',
+    'DATA ',
     'HORA',
     'CAMARERO',
+    'CAMBRER',
     'ATENDIDO',
     'SERIE',
+    'FRA.',
+    'FRA ',
     'WWW.',
     'HTTP',
     '@',
@@ -245,6 +254,7 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
   static const List<String> _nonItemSummaryKeywords = [
     'BASE IMPONIBLE',
     'BASE IMP',
+    'BASE LMP',
     'BASE 4',
     'BASE 10',
     'BASE 21',
@@ -432,12 +442,10 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
       );
     }
 
-    final usableBlocks = blocks
-        .where((block) {
-          final trimmed = block.text.trim();
-          return trimmed.isNotEmpty && !_separatorOnlyRegex.hasMatch(trimmed);
-        })
-        .toList(growable: false);
+    final usableBlocks = blocks.where((block) {
+      final trimmed = block.text.trim();
+      return trimmed.isNotEmpty && !_separatorOnlyRegex.hasMatch(trimmed);
+    }).toList(growable: false);
 
     if (usableBlocks.isEmpty) {
       return const Err(
@@ -838,12 +846,10 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
       for (final b in blocks)
         if (b.boundingBox.height > 2) b.boundingBox.height,
     ]..sort();
-    final medianHeight =
-        heights.isEmpty ? 20.0 : heights[heights.length ~/ 2];
+    final medianHeight = heights.isEmpty ? 20.0 : heights[heights.length ~/ 2];
 
     final projected = [
-      for (final block in blocks)
-        _projectBlock(block, cosA: cosA, sinA: sinA),
+      for (final block in blocks) _projectBlock(block, cosA: cosA, sinA: sinA),
     ]..sort((a, b) {
         final yCmp = a.ry.compareTo(b.ry);
         if (yCmp != 0) return yCmp;
@@ -1097,11 +1103,30 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
         var matchedDescQtyUnit = false;
         if (descQtyUnitMatch != null) {
           final prefix = working.substring(0, descQtyUnitMatch.start).trim();
+          final rawQtyToken = working
+              .substring(descQtyUnitMatch.start)
+              .trim()
+              .split(RegExp(r'\s+'))
+              .first;
+          final hasExplicitDecimalZeroQty =
+              RegExp(r'^\d{1,2}[.,]00$').hasMatch(rawQtyToken);
           final parsedQty = int.tryParse(descQtyUnitMatch.group(1)!);
           final parsedUnit = Money.tryParse(
             _healOcrPriceToken(descQtyUnitMatch.group(2)!),
             currencyCode: currencyCode,
           );
+          final mathClose = parsedUnit != null &&
+              parsedQty != null &&
+              (parsedUnit.cents * parsedQty - lineTotal.cents).abs() <= 2;
+          // Accept either exact mathematical match OR explicit `X,00` decimal
+          // quantity column right before a unit price whose product is within
+          // 15% of `lineTotal` (heals 1-digit typos like 5,65->5,85).
+          final approxDecimalQtyMatch = hasExplicitDecimalZeroQty &&
+              parsedUnit != null &&
+              parsedQty != null &&
+              parsedUnit.isPositive &&
+              (parsedUnit.cents * parsedQty - lineTotal.cents).abs() * 100 <=
+                  lineTotal.cents * 15;
           if (prefix.isNotEmpty &&
               _hasLettersRegex.hasMatch(prefix) &&
               parsedQty != null &&
@@ -1109,11 +1134,11 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
               parsedQty <= 99 &&
               parsedUnit != null &&
               parsedUnit.isPositive &&
-              (parsedUnit.cents * parsedQty - lineTotal.cents).abs() <= 2) {
+              (mathClose || approxDecimalQtyMatch)) {
             extractedQty = parsedQty;
             extractedUnitPrice = parsedUnit;
             working = prefix;
-            mathVerified = true;
+            mathVerified = mathClose;
             matchedDescQtyUnit = true;
           }
         }
@@ -1484,9 +1509,7 @@ final class SpanishReceiptParserStrategy implements ReceiptParserStrategy {
   bool _isFuzzyTotalWord(String word) {
     if (word == 'TOTAL') return true;
     if (word.length < 4 || word.length > 6) return false;
-    if (!(word.startsWith('TOT') ||
-        word.endsWith('TAL') ||
-        word == 'TOTA')) {
+    if (!(word.startsWith('TOT') || word.endsWith('TAL') || word == 'TOTA')) {
       return false;
     }
     return _levenshteinDistance(word, 'TOTAL') <= 1;

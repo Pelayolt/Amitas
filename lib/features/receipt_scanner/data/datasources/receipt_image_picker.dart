@@ -87,6 +87,7 @@ final class DeviceReceiptImagePicker implements ReceiptImagePicker {
   Future<Result<String?, Failure>?> _tryAndroidDocumentScanner() async {
     final scanner = DocumentScanner(
       options: DocumentScannerOptions(
+        mode: ScannerMode.base,
         isGalleryImport: true,
       ),
     );
